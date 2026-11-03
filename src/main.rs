@@ -2,6 +2,7 @@ use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode, SetTitle};
 use crossterm::ExecutableCommand;
 use serialport::{SerialPort, SerialPortType};
+use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
@@ -12,7 +13,7 @@ use std::time::Duration;
 
 const BAUD: u32 = 115_200;
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
-const CHIP_KEYWORDS: &[&str] = &["cp210", "ftdi", "ch340", "uart"];
+const CHIP_KEYWORDS: &[&str] = &["cp210", "ftdi", "ch340", "uart", "pl2303", "prolific"];
 const EXCLUDE_KEYWORDS: &[&str] = &["bluetooth", "藍牙"];
 
 // RAII guard to safely restore terminal mode on drop
@@ -31,6 +32,12 @@ impl Drop for RawModeGuard {
     }
 }
 
+#[derive(Clone, Debug)]
+struct CandidateDevice {
+    port_name: String,
+    description: String,
+}
+
 // Locate .last_com adjacent to current binary
 fn get_config_path() -> PathBuf {
     std::env::current_exe()
@@ -38,54 +45,73 @@ fn get_config_path() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(".last_com"))
 }
 
-// Check if port matches candidate criteria
-fn is_candidate(port_name: &str, port_type: &SerialPortType) -> bool {
-    let lower_name = port_name.to_lowercase();
+// Check if port matches candidate criteria and extract readable description
+fn parse_candidate(info: &serialport::SerialPortInfo) -> Option<CandidateDevice> {
+    let lower_name = info.port_name.to_lowercase();
     if EXCLUDE_KEYWORDS.iter().any(|k| lower_name.contains(k)) {
-        return false;
+        return None;
     }
 
-    match port_type {
-        SerialPortType::UsbPort(info) => {
-            let desc = format!(
-                "{} {}",
-                info.manufacturer.as_deref().unwrap_or(""),
-                info.product.as_deref().unwrap_or("")
-            )
-            .to_lowercase();
+    match &info.port_type {
+        SerialPortType::UsbPort(usb) => {
+            let mfg = usb.manufacturer.as_deref().unwrap_or("").trim();
+            let prod = usb.product.as_deref().unwrap_or("").trim();
+            let desc = match (mfg.is_empty(), prod.is_empty()) {
+                (false, false) => format!("{} - {}", mfg, prod),
+                (false, true) => mfg.to_string(),
+                (true, false) => prod.to_string(),
+                (true, true) => format!("USB VID:PID {:04X}:{:04X}", usb.vid, usb.pid),
+            };
 
-            if EXCLUDE_KEYWORDS.iter().any(|k| desc.contains(k)) {
-                return false;
+            let lower_desc = desc.to_lowercase();
+            if EXCLUDE_KEYWORDS.iter().any(|k| lower_desc.contains(k)) {
+                return None;
             }
 
-            info.vid != 0 || CHIP_KEYWORDS.iter().any(|k| desc.contains(k))
+            if usb.vid != 0 || CHIP_KEYWORDS.iter().any(|k| lower_desc.contains(k)) {
+                Some(CandidateDevice {
+                    port_name: info.port_name.clone(),
+                    description: desc,
+                })
+            } else {
+                None
+            }
         }
-        _ => false,
+        _ => None,
     }
 }
 
-// Scan ports with preference for last connected port
-fn find_port() -> Option<String> {
-    let ports = serialport::available_ports().ok()?;
-    let candidates: Vec<String> = ports
-        .into_iter()
-        .filter(|p| is_candidate(&p.port_name, &p.port_type))
-        .map(|p| p.port_name)
-        .collect();
+// Get candidate devices with last used port prioritized at the front
+fn get_candidate_devices() -> Vec<CandidateDevice> {
+    let Ok(ports) = serialport::available_ports() else {
+        return Vec::new();
+    };
 
-    if candidates.is_empty() {
-        return None;
-    }
+    let mut candidates: Vec<CandidateDevice> = ports
+        .iter()
+        .filter_map(parse_candidate)
+        .collect();
 
     let cfg = get_config_path();
     if let Ok(last) = fs::read_to_string(&cfg) {
         let trimmed = last.trim();
-        if candidates.iter().any(|c| c == trimmed) {
-            return Some(trimmed.to_string());
+        if let Some(pos) = candidates
+            .iter()
+            .position(|c| c.port_name.eq_ignore_ascii_case(trimmed))
+        {
+            let last_dev = candidates.remove(pos);
+            candidates.insert(0, last_dev);
         }
     }
 
-    candidates.first().cloned()
+    candidates
+}
+
+fn try_open_port(port_name: &str) -> io::Result<Box<dyn SerialPort>> {
+    serialport::new(port_name, BAUD)
+        .timeout(Duration::from_millis(50))
+        .open()
+        .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))
 }
 
 fn drain_input_events() {
@@ -209,48 +235,101 @@ fn run_session(mut port: Box<dyn SerialPort>, app_running: Arc<AtomicBool>) {
 
 fn main() {
     let _ = io::stdout().execute(SetTitle("EVB Serial Log"));
+    let mut locked_port: Option<String> = env::args().nth(1);
     let app_running = Arc::new(AtomicBool::new(true));
 
     while app_running.load(Ordering::SeqCst) {
-        println!("正在搜尋可用 COM 埠...");
-        let port_name = loop {
+        let mut notified = false;
+
+        let (opened_port, port_name) = loop {
             if !app_running.load(Ordering::SeqCst) {
                 println!("\n已停止。");
                 return;
             }
-            if let Some(p) = find_port() {
-                break p;
+
+            if let Some(ref target) = locked_port {
+                if !notified {
+                    println!("正在等待 {} 上線並連線...", target);
+                    notified = true;
+                }
+
+                // Check if target port exists in available ports
+                let port_exists = serialport::available_ports()
+                    .map(|ports| ports.into_iter().any(|p| p.port_name.eq_ignore_ascii_case(target)))
+                    .unwrap_or(false);
+
+                if port_exists {
+                    if let Ok(p) = try_open_port(target) {
+                        break (p, target.clone());
+                    }
+                }
+            } else {
+                let candidates = get_candidate_devices();
+                if candidates.is_empty() {
+                    if !notified {
+                        println!("未偵測到相容的序列埠裝置，持續搜尋中...");
+                        notified = true;
+                    }
+                } else {
+                    println!("----------------------------------------");
+                    println!("偵測到以下符合條件的裝置清單：");
+                    let mut chosen = None;
+
+                    for (idx, dev) in candidates.iter().enumerate() {
+                        let open_res = try_open_port(&dev.port_name);
+                        let is_free = open_res.is_ok();
+                        let status_str = if is_free {
+                            "[可連線]"
+                        } else {
+                            "[已被佔用 / 存取被拒]"
+                        };
+                        println!(
+                            "  [{}] {} ({}) {}",
+                            idx + 1,
+                            dev.port_name,
+                            dev.description,
+                            status_str
+                        );
+
+                        if is_free && chosen.is_none() {
+                            chosen = Some((open_res.unwrap(), dev.clone()));
+                        }
+                    }
+                    println!("----------------------------------------");
+
+                    if let Some((port, dev)) = chosen {
+                        println!("自動鎖定並連線至可用裝置: {} ({})", dev.port_name, dev.description);
+                        let _ = fs::write(get_config_path(), &dev.port_name);
+                        locked_port = Some(dev.port_name.clone());
+                        break (port, dev.port_name);
+                    } else {
+                        println!("所有符合條件的裝置皆已被佔用，2 秒後重新掃描...\n");
+                        thread::sleep(Duration::from_secs(2));
+                        continue;
+                    }
+                }
             }
+
             thread::sleep(POLL_INTERVAL);
         };
 
-        println!("鎖定 COM 埠: {}，準備連線...", port_name);
-        let _ = fs::write(get_config_path(), &port_name);
+        let _ = io::stdout().execute(SetTitle(format!("EVB Serial Log - {}", port_name)));
+        println!(
+            "已成功連線至 {}，開始接收 Log（鍵盤按鍵直通板端，Ctrl+C 退出）...\n",
+            port_name
+        );
 
-        match serialport::new(&port_name, BAUD)
-            .timeout(Duration::from_millis(50))
-            .open()
-        {
-            Ok(port) => {
-                println!(
-                    "已成功連線至 {}，開始接收 Log（鍵盤按鍵會直接送到板子，Ctrl+C 退出）...\n",
-                    port_name
-                );
-                run_session(port, Arc::clone(&app_running));
-                if app_running.load(Ordering::SeqCst) {
-                    println!(
-                        "\n[!] 偵測到 {} 斷線（板子重上電中），正在重新搜尋埠號...\n",
-                        port_name
-                    );
-                    thread::sleep(POLL_INTERVAL);
-                }
-            }
-            Err(e) => {
-                println!("[!] 無法開啟 {}：{}\n    1 秒後重試...", port_name, e);
-                thread::sleep(Duration::from_secs(1));
-            }
+        run_session(opened_port, Arc::clone(&app_running));
+
+        if app_running.load(Ordering::SeqCst) {
+            println!(
+                "\n[!] 偵測到 {} 斷線（板子重上電中），將僅重連此埠號...\n",
+                port_name
+            );
+            thread::sleep(POLL_INTERVAL);
         }
     }
 
+    let _ = io::stdout().execute(SetTitle("EVB Serial Log"));
     println!("\n已停止。");
 }
