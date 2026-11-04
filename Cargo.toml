@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 serialport = "4.7"
 crossterm = "0.28"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [profile.release]
 opt-level = "z"
