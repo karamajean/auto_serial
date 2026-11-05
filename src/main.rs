@@ -281,19 +281,32 @@ fn run_session(
             if let Ok(Event::Key(key)) = event::read() {
                 if key.kind == KeyEventKind::Press {
                     match key.code {
-                        // Ctrl+C: Exit application
-                        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        // Ctrl+C: Exit application (\x03 or Ctrl+C)
+                        KeyCode::Char('c' | 'C') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                             app_running.store(false, Ordering::SeqCst);
                             session_active.store(false, Ordering::Relaxed);
                             break;
                         }
-                        // Ctrl+L: Clear terminal screen and scrollback buffer
-                        KeyCode::Char('l') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        KeyCode::Char('\x03') => {
+                            app_running.store(false, Ordering::SeqCst);
+                            session_active.store(false, Ordering::Relaxed);
+                            break;
+                        }
+                        // Ctrl+L: Clear terminal screen and scrollback buffer (\x0c or Ctrl+L)
+                        KeyCode::Char('l' | 'L') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                             let mut stdout = io::stdout();
+                            let _ = stdout.execute(Clear(ClearType::Purge));
                             let _ = stdout.execute(Clear(ClearType::All));
                             let _ = stdout.execute(MoveTo(0, 0));
-                            // Purge terminal scrollback buffer (\x1b[3J)
-                            let _ = stdout.write_all(b"\x1b[3J");
+                            let _ = stdout.write_all(b"\x1b[3J\x1b[2J\x1b[H");
+                            let _ = stdout.flush();
+                        }
+                        KeyCode::Char('\x0c') => {
+                            let mut stdout = io::stdout();
+                            let _ = stdout.execute(Clear(ClearType::Purge));
+                            let _ = stdout.execute(Clear(ClearType::All));
+                            let _ = stdout.execute(MoveTo(0, 0));
+                            let _ = stdout.write_all(b"\x1b[3J\x1b[2J\x1b[H");
                             let _ = stdout.flush();
                         }
                         KeyCode::Char(c) => {
