@@ -1,3 +1,4 @@
+use auto_serial_core::highlight::StyleKind;
 use crossterm::style::Color;
 
 #[allow(dead_code)]
@@ -34,6 +35,30 @@ pub struct Theme {
 
     // Text & subtle
     pub text_dim: Color,
+}
+
+impl Theme {
+    // Map a semantic highlight role to this theme's terminal color
+    pub fn color(&self, kind: StyleKind) -> Color {
+        match kind {
+            StyleKind::Border => self.border,
+            StyleKind::Title => self.title,
+            StyleKind::TagLink => self.tag_link,
+            StyleKind::TagBoot => self.tag_boot,
+            StyleKind::TagGeneral => self.tag_general,
+            StyleKind::DirRx => self.dir_rx,
+            StyleKind::DirTx => self.dir_tx,
+            StyleKind::HwPin => self.hw_pin,
+            StyleKind::ProtoKeyword => self.proto_keyword,
+            StyleKind::HexHeader => self.hex_header,
+            StyleKind::HexByte => self.hex_byte,
+            StyleKind::MetricLabel => self.metric_label,
+            StyleKind::MetricOk => self.metric_ok,
+            StyleKind::MetricWarn => self.metric_warn,
+            StyleKind::MetricErr => self.metric_err,
+            StyleKind::TextDim => self.text_dim,
+        }
+    }
 }
 
 // Catppuccin Mocha palette

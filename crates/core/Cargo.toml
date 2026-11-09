@@ -1,0 +1,8 @@
+[package]
+name = "auto_serial_core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serialport = "4.7"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

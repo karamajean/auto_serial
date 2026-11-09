@@ -15,8 +15,16 @@ dependencies = [
 name = "auto_serial"
 version = "0.1.0"
 dependencies = [
- "chrono",
+ "auto_serial_core",
  "crossterm",
+ "serialport",
+]
+
+[[package]]
+name = "auto_serial_core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
  "serialport",
 ]
 

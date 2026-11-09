@@ -1,27 +1,25 @@
 mod highlighter;
 mod theme;
 
-use chrono::Local;
+use auto_serial_core::linesplit::LineSplitter;
+use auto_serial_core::logfile::prepare_log_path;
+use auto_serial_core::scan::{get_candidate_devices, get_config_path, try_open_port};
 use crossterm::cursor::MoveTo;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::style::Stylize;
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode, Clear, ClearType, SetTitle};
 use crossterm::ExecutableCommand;
-use serialport::{SerialPort, SerialPortType};
+use serialport::SerialPort;
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufWriter, Read, Write};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 use theme::Theme;
 
-const BAUD: u32 = 115_200;
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
-const CHIP_KEYWORDS: &[&str] = &["cp210", "ftdi", "ch340", "uart", "pl2303", "prolific"];
-const EXCLUDE_KEYWORDS: &[&str] = &["bluetooth", "藍牙"];
 
 // RAII guard to safely restore terminal mode on drop
 struct RawModeGuard;
@@ -37,88 +35,6 @@ impl Drop for RawModeGuard {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
     }
-}
-
-#[derive(Clone, Debug)]
-struct CandidateDevice {
-    port_name: String,
-    description: String,
-}
-
-// Locate .last_com adjacent to current binary
-fn get_config_path() -> PathBuf {
-    std::env::current_exe()
-        .map(|p| p.with_file_name(".last_com"))
-        .unwrap_or_else(|_| PathBuf::from(".last_com"))
-}
-
-// Check if port matches candidate criteria and extract readable description
-fn parse_candidate(info: &serialport::SerialPortInfo) -> Option<CandidateDevice> {
-    let lower_name = info.port_name.to_lowercase();
-    if EXCLUDE_KEYWORDS.iter().any(|k| lower_name.contains(k)) {
-        return None;
-    }
-
-    match &info.port_type {
-        SerialPortType::UsbPort(usb) => {
-            let mfg = usb.manufacturer.as_deref().unwrap_or("").trim();
-            let prod = usb.product.as_deref().unwrap_or("").trim();
-            let desc = match (mfg.is_empty(), prod.is_empty()) {
-                (false, false) => format!("{} - {}", mfg, prod),
-                (false, true) => mfg.to_string(),
-                (true, false) => prod.to_string(),
-                (true, true) => format!("USB VID:PID {:04X}:{:04X}", usb.vid, usb.pid),
-            };
-
-            let lower_desc = desc.to_lowercase();
-            if EXCLUDE_KEYWORDS.iter().any(|k| lower_desc.contains(k)) {
-                return None;
-            }
-
-            if usb.vid != 0 || CHIP_KEYWORDS.iter().any(|k| lower_desc.contains(k)) {
-                Some(CandidateDevice {
-                    port_name: info.port_name.clone(),
-                    description: desc,
-                })
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
-}
-
-// Get candidate devices with last used port prioritized at the front
-fn get_candidate_devices() -> Vec<CandidateDevice> {
-    let Ok(ports) = serialport::available_ports() else {
-        return Vec::new();
-    };
-
-    let mut candidates: Vec<CandidateDevice> = ports
-        .iter()
-        .filter_map(parse_candidate)
-        .collect();
-
-    let cfg = get_config_path();
-    if let Ok(last) = fs::read_to_string(&cfg) {
-        let trimmed = last.trim();
-        if let Some(pos) = candidates
-            .iter()
-            .position(|c| c.port_name.eq_ignore_ascii_case(trimmed))
-        {
-            let last_dev = candidates.remove(pos);
-            candidates.insert(0, last_dev);
-        }
-    }
-
-    candidates
-}
-
-fn try_open_port(port_name: &str) -> io::Result<Box<dyn SerialPort>> {
-    serialport::new(port_name, BAUD)
-        .timeout(Duration::from_millis(50))
-        .open()
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))
 }
 
 fn drain_input_events() {
@@ -141,20 +57,7 @@ fn run_session(
         }
     };
 
-    // Sanitize port name to prevent Windows reserved name collisions (e.g. COM3) and illegal chars
-    let safe_port = port_name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
-        .collect::<String>();
-
-    let now_str = Local::now().format("%Y%m%d_%H%M%S");
-    let pid = std::process::id();
-    let log_dir = PathBuf::from("logs");
-    let _ = fs::create_dir_all(&log_dir);
-
-    // Prefix with serial_ to ensure Windows doesn't treat COMx as a reserved device
-    let log_filename = format!("serial_{}_{}_pid{}.log", safe_port, now_str, pid);
-    let log_path = log_dir.join(&log_filename);
+    let log_path = prepare_log_path(port_name);
 
     let mut file_logger = match OpenOptions::new()
         .create(true)
@@ -181,63 +84,32 @@ fn run_session(
     // Background thread: read serial stream, line-buffer, highlight for stdout and write clean text to file
     let read_handle = thread::spawn(move || {
         let mut buf = [0u8; 1024];
-        let mut leftover = Vec::new();
-        let mut line_buffer = String::new();
+        let mut splitter = LineSplitter::new();
         let mut stdout = io::stdout();
-
-        let flush_complete_lines = |lines: &mut String, out: &mut io::Stdout, logger: &mut Option<BufWriter<fs::File>>| {
-            while let Some(pos) = lines.find('\n') {
-                let raw_line = lines[..pos].trim_end_matches('\r');
-                let colored = highlighter::highlight_line(raw_line, &theme);
-                // In terminal raw mode, explicit \r\n is required to prevent staircasing
-                let _ = write!(out, "{}\r\n", colored);
-
-                // Write raw line (without ANSI escape codes) to file
-                if let Some(ref mut writer) = logger {
-                    let _ = writeln!(writer, "{}", raw_line);
-                }
-                lines.drain(..=pos);
-            }
-            let _ = out.flush();
-            if let Some(ref mut writer) = logger {
-                let _ = writer.flush();
-            }
-        };
 
         while reader_session.load(Ordering::Relaxed) {
             match reader_port.read(&mut buf) {
                 Ok(n) if n > 0 => {
-                    leftover.extend_from_slice(&buf[..n]);
-                    match std::str::from_utf8(&leftover) {
-                        Ok(valid_str) => {
-                            line_buffer.push_str(valid_str);
-                            flush_complete_lines(&mut line_buffer, &mut stdout, &mut file_logger);
-                            leftover.clear();
+                    splitter.push(&buf[..n], |raw_line| {
+                        let colored = highlighter::highlight_line(raw_line, &theme);
+                        // In terminal raw mode, explicit \r\n is required to prevent staircasing
+                        let _ = write!(stdout, "{}\r\n", colored);
+
+                        // Write raw line (without ANSI escape codes) to file
+                        if let Some(ref mut writer) = file_logger {
+                            let _ = writeln!(writer, "{}", raw_line);
                         }
-                        Err(e) => {
-                            let valid_up_to = e.valid_up_to();
-                            if valid_up_to > 0 {
-                                if let Ok(valid_str) =
-                                    std::str::from_utf8(&leftover[..valid_up_to])
-                                {
-                                    line_buffer.push_str(valid_str);
-                                    flush_complete_lines(&mut line_buffer, &mut stdout, &mut file_logger);
-                                }
-                            }
-                            if let Some(err_len) = e.error_len() {
-                                leftover.drain(..valid_up_to + err_len);
-                            } else {
-                                leftover.drain(..valid_up_to);
-                            }
-                        }
+                    });
+                    let _ = stdout.flush();
+                    if let Some(ref mut writer) = file_logger {
+                        let _ = writer.flush();
                     }
                 }
                 Ok(_) => {}
                 Err(ref e) if e.kind() == io::ErrorKind::TimedOut => {
                     // Flush trailing prompt text if no newlines received
-                    if !line_buffer.is_empty() && !line_buffer.ends_with('\n') {
-                        let raw = line_buffer.trim_end_matches('\r');
-                        let colored = highlighter::highlight_line(raw, &theme);
+                    if let Some(raw) = splitter.take_partial() {
+                        let colored = highlighter::highlight_line(&raw, &theme);
                         let _ = write!(stdout, "{}", colored);
                         let _ = stdout.flush();
 
@@ -245,7 +117,6 @@ fn run_session(
                             let _ = write!(writer, "{}", raw);
                             let _ = writer.flush();
                         }
-                        line_buffer.clear();
                     }
                 }
                 Err(_) => {
@@ -256,9 +127,8 @@ fn run_session(
         }
 
         // Flush any remaining text before terminating session
-        if !line_buffer.is_empty() {
-            let raw = line_buffer.trim_end_matches('\r');
-            let colored = highlighter::highlight_line(raw, &theme);
+        if let Some(raw) = splitter.finish() {
+            let colored = highlighter::highlight_line(&raw, &theme);
             let _ = write!(stdout, "{}\r\n", colored);
             let _ = stdout.flush();
 

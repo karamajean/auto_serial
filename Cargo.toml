@@ -1,12 +1,7 @@
-[package]
-name = "auto_serial"
-version = "0.1.0"
-edition = "2021"
-
-[dependencies]
-serialport = "4.7"
-crossterm = "0.28"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/cli"]
+default-members = ["crates/cli"]
 
 [profile.release]
 opt-level = "z"
