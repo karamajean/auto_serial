@@ -67,7 +67,8 @@ pub fn bind_keys(cx: &mut App) {
 struct LogLine {
     seq: u64,
     text: SharedString,
-    highlights: Vec<(Range<usize>, HighlightStyle)>,
+    /// (range, Mocha color, bold); resolved for the current theme at paint time
+    highlights: Vec<(Range<usize>, u32, bool)>,
 }
 
 impl LogLine {
@@ -85,14 +86,7 @@ impl LogLine {
                     .filter(|s| !s.range.is_empty())
                     .filter_map(|s| {
                         let style = s.style?;
-                        Some((
-                            s.range,
-                            HighlightStyle {
-                                color: Some(rgb(theme::color(style.kind)).into()),
-                                font_weight: style.bold.then_some(FontWeight::BOLD),
-                                ..Default::default()
-                            },
-                        ))
+                        Some((s.range, theme::color(style.kind), style.bold))
                     })
                     .collect(),
                 Highlighted::RawAnsi => Vec::new(),
@@ -107,10 +101,7 @@ impl LogLine {
         Self {
             seq,
             text: msg.into(),
-            highlights: vec![(
-                0..len,
-                HighlightStyle { color: Some(rgb(color).into()), ..Default::default() },
-            )],
+            highlights: vec![(0..len, color, false)],
         }
     }
 }
@@ -534,8 +525,11 @@ impl SerialApp {
             .items_center()
             .gap_2()
             .whitespace_nowrap()
-            .bg(rgb(theme::MANTLE))
-            .child(div().text_color(rgb(theme::DIM)).child("埠"))
+            .bg(theme::c(theme::MANTLE))
+            // Line between the toolbar and the log
+            .border_b_1()
+            .border_color(theme::c(theme::BORDER))
+            .child(div().text_color(theme::c(theme::DIM)).child("埠"))
             .child(dropdown(
                 "port",
                 port_label,
@@ -547,7 +541,8 @@ impl SerialApp {
                     this.toggle_menu(Menu::Port, cx);
                 }),
             ))
-            .child(div().ml_2().text_color(rgb(theme::DIM)).child("速率"))
+            .child(divider())
+            .child(div().text_color(theme::c(theme::DIM)).child("速率"))
             .child(dropdown(
                 "baud",
                 self.settings.baud.to_string(),
@@ -559,24 +554,24 @@ impl SerialApp {
                     this.toggle_menu(Menu::Baud, cx);
                 }),
             ))
-            .child(div().text_color(rgb(theme::DIM)).child("bps"))
+            .child(div().text_color(theme::c(theme::DIM)).child("bps"))
+            .child(divider())
             .child(
                 div()
                     .id("connect")
-                    .ml_2()
                     .px_3()
                     .h(px(22.))
                     .flex()
                     .items_center()
                     .rounded(px(4.))
                     .border_1()
-                    .border_color(rgb(theme::BORDER))
+                    .border_color(theme::c(theme::BORDER))
                     .cursor_pointer()
                     .map(|d| {
                         if connected {
-                            d.bg(rgb(CONTROL_BG)).child("中斷")
+                            d.bg(theme::c(CONTROL_BG)).child("中斷")
                         } else {
-                            d.bg(rgb(theme::PROMPT)).text_color(rgb(theme::BASE)).child("連線")
+                            d.bg(theme::c(theme::PROMPT)).text_color(theme::c(theme::BASE)).child("連線")
                         }
                     })
                     .on_mouse_down(
@@ -601,10 +596,45 @@ impl SerialApp {
                     .overflow_hidden()
                     .text_ellipsis()
                     .text_right()
-                    .text_color(rgb(theme::DIM))
+                    .text_color(theme::c(theme::DIM))
                     .child(window_info),
             )
+            .child(divider())
+            .child(theme_toggle(cx))
     }
+}
+
+/// Thin vertical line between toolbar groups
+fn divider() -> Div {
+    div().flex_none().w(px(1.)).h(px(16.)).bg(theme::c(theme::BORDER))
+}
+
+/// Dark / light switch; the icon shows the theme a click switches to
+fn theme_toggle(cx: &mut Context<SerialApp>) -> Stateful<Div> {
+    let light = theme::is_light();
+    div()
+        .id("theme")
+        .flex_none()
+        .w(px(24.))
+        .h(px(22.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::c(SELECTION_BG)))
+        .font_family("Segoe UI Symbol")
+        .text_color(theme::c(if light { theme::PROMPT } else { theme::WARN }))
+        .child(if light { "☾" } else { "☀" })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.menu = None;
+                theme::set_light(!theme::is_light());
+                cx.notify();
+            }),
+        )
 }
 
 /// A drop-down: a trigger showing the current value and, when open, a list
@@ -628,12 +658,12 @@ fn dropdown(
         .justify_between()
         .gap_2()
         .rounded(px(4.))
-        .bg(rgb(CONTROL_BG))
+        .bg(theme::c(CONTROL_BG))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(theme::c(theme::BORDER))
         .cursor_pointer()
         .child(value.into())
-        .child(div().text_color(rgb(theme::DIM)).child("▾"))
+        .child(div().text_color(theme::c(theme::DIM)).child("▾"))
         .on_mouse_down(MouseButton::Left, on_toggle);
 
     div().relative().child(trigger).when(open, |d| {
@@ -650,9 +680,9 @@ fn dropdown(
                     .occlude()
                     .py_1()
                     .rounded(px(4.))
-                    .bg(rgb(CONTROL_BG))
+                    .bg(theme::c(CONTROL_BG))
                     .border_1()
-                    .border_color(rgb(theme::BORDER))
+                    .border_color(theme::c(theme::BORDER))
                     // Clicks inside the menu must not reach the root's close handler
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .children(items),
@@ -670,8 +700,8 @@ fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>, current: 
         .flex()
         .items_center()
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(SELECTION_BG)))
-        .when(current, |d| d.text_color(rgb(theme::AVAILABLE)))
+        .hover(|s| s.bg(theme::c(SELECTION_BG)))
+        .when(current, |d| d.text_color(theme::c(theme::AVAILABLE)))
         .child(label.into())
 }
 
@@ -694,7 +724,7 @@ impl Render for SerialApp {
                         div()
                             .h(px(LINE_HEIGHT))
                             .whitespace_nowrap()
-                            .when(selected, |d| d.bg(rgb(SELECTION_BG)))
+                            .when(selected, |d| d.bg(theme::c(SELECTION_BG)))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
@@ -706,7 +736,18 @@ impl Render for SerialApp {
                             }))
                             .child(
                                 StyledText::new(line.text.clone())
-                                    .with_highlights(line.highlights.iter().cloned()),
+                                    .with_highlights(line.highlights.iter().map(
+                                    |(range, color, bold)| {
+                                        (
+                                            range.clone(),
+                                            HighlightStyle {
+                                                color: Some(theme::c(*color).into()),
+                                                font_weight: bold.then_some(FontWeight::BOLD),
+                                                ..Default::default()
+                                            },
+                                        )
+                                    },
+                                )),
                             )
                     })
                     .collect::<Vec<_>>()
@@ -742,15 +783,18 @@ impl Render for SerialApp {
             .items_center()
             .gap_4()
             .whitespace_nowrap()
-            .bg(rgb(theme::MANTLE))
-            .child(div().flex_none().text_color(rgb(self.status.1)).child(self.status.0.clone()))
+            .bg(theme::c(theme::MANTLE))
+            // Line between the log and the status bar
+            .border_t_1()
+            .border_color(theme::c(theme::BORDER))
+            .child(div().flex_none().text_color(theme::c(self.status.1)).child(self.status.0.clone()))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
                     .text_ellipsis_middle()
-                    .text_color(rgb(theme::DIM))
+                    .text_color(theme::c(theme::DIM))
                     .child(self.log_path.clone()),
             )
             .child(
@@ -758,7 +802,7 @@ impl Render for SerialApp {
                     .min_w_0()
                     .overflow_hidden()
                     .text_ellipsis()
-                    .text_color(rgb(theme::DIM))
+                    .text_color(theme::c(theme::DIM))
                     .child("Ctrl+L 清除 · Ctrl+C 複製/中斷"),
             );
 
@@ -786,8 +830,8 @@ impl Render for SerialApp {
                     }
                 }),
             )
-            .bg(rgb(theme::BASE))
-            .text_color(rgb(theme::TEXT))
+            .bg(theme::c(theme::BASE))
+            .text_color(theme::c(theme::TEXT))
             .font_family("Consolas")
             .text_size(px(14.))
             .child(self.toolbar(window, cx))

@@ -1,6 +1,52 @@
 //! Catppuccin Mocha, same values as crates/cli/src/theme.rs.
+//!
+//! Colors are always named by their Mocha (dark) value; `c()` swaps them for
+//! the Catppuccin Latte counterpart while the light theme is on.
 
 use auto_serial_core::highlight::StyleKind;
+use gpui_kit::{rgb, Rgba};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static LIGHT: AtomicBool = AtomicBool::new(false);
+
+pub fn is_light() -> bool {
+    LIGHT.load(Ordering::Relaxed)
+}
+
+pub fn set_light(light: bool) {
+    LIGHT.store(light, Ordering::Relaxed);
+}
+
+/// A Mocha color as it should be painted in the current theme
+pub fn c(mocha: u32) -> Rgba {
+    rgb(if is_light() { latte(mocha) } else { mocha })
+}
+
+/// Mocha -> Latte, matched by palette role
+fn latte(mocha: u32) -> u32 {
+    match mocha {
+        0x1e1e2e => 0xeff1f5, // Base
+        0x181825 => 0xe6e9ef, // Mantle
+        0xcdd6f4 => 0x4c4f69, // Text
+        0x313244 => 0xccd0da, // Surface0
+        0x45475a => 0xbcc0cc, // Surface1
+        0x585b70 => 0xacb0be, // Surface2
+        0x6c7086 => 0x8c8fa1, // Overlay0 -> Overlay1 for readable dim text
+        0x9399b2 => 0x7c7f93, // Overlay2
+        0xb4befe => 0x7287fd, // Lavender
+        0x74c7ec => 0x209fb5, // Sapphire
+        0xa6e3a1 => 0x40a02b, // Green
+        0xcba6f7 => 0x8839ef, // Mauve
+        0x94e2d5 => 0x179299, // Teal
+        0xf5c2e7 => 0xea76cb, // Pink
+        0x89dceb => 0x04a5e5, // Sky
+        0x89b4fa => 0x1e66f5, // Blue
+        0xf9e2af => 0xdf8e1d, // Yellow
+        0xfab387 => 0xfe640b, // Peach
+        0xf38ba8 => 0xd20f39, // Red
+        other => other,
+    }
+}
 
 pub const BASE: u32 = 0x1e1e2e;
 pub const MANTLE: u32 = 0x181825;
