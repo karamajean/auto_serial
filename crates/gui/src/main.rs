@@ -20,7 +20,7 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
-                size(px(900.), px(560.)),
+                size(px(800.), px(500.)),
                 cx,
             ))),
             ..Default::default()
