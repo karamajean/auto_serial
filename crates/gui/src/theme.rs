@@ -25,9 +25,9 @@ pub fn c(mocha: u32) -> Rgba {
 /// Mocha -> Latte, matched by palette role
 fn latte(mocha: u32) -> u32 {
     match mocha {
-        0x1e1e2e => 0xeff1f5, // Base
+        0x1e1e2e => 0xffffff, // Base: pure white instead of Latte's #eff1f5
         0x181825 => 0xe6e9ef, // Mantle
-        0xcdd6f4 => 0x4c4f69, // Text
+        0xcdd6f4 => 0x000000, // Text: pure black instead of Latte's #4c4f69
         0x313244 => 0xccd0da, // Surface0
         0x45475a => 0xbcc0cc, // Surface1
         0x585b70 => 0xacb0be, // Surface2
