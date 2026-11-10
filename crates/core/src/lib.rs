@@ -6,3 +6,4 @@ pub mod highlight;
 pub mod linesplit;
 pub mod logfile;
 pub mod scan;
+pub mod timestamp;

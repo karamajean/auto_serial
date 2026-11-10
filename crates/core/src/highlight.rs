@@ -131,10 +131,10 @@ fn is_hex_byte(s: &str) -> bool {
 // Check if token is a pin identifier like PB.15, PA.0, etc.
 #[inline]
 fn is_pin_identifier(s: &str) -> bool {
-    s.starts_with("P")
-        && s.len() >= 4
-        && s.chars().nth(2) == Some('.')
-        && s[3..].chars().all(|c| c.is_ascii_digit())
+    // Compare bytes: slicing the str at a fixed offset panics when the second
+    // character is multi-byte (e.g. "P中.1")
+    let b = s.as_bytes();
+    b.len() >= 4 && b[0] == b'P' && b[2] == b'.' && b[3..].iter().all(|c| c.is_ascii_digit())
 }
 
 #[inline]
@@ -248,6 +248,18 @@ mod tests {
             }
             assert_eq!(end, line.len(), "not covered: {line:?}");
         }
+    }
+
+    #[test]
+    fn pin_identifier_with_multibyte_char() {
+        assert!(is_pin_identifier("PB.15"));
+        assert!(is_pin_identifier("PA.0"));
+        assert!(!is_pin_identifier("PB."));
+        assert!(!is_pin_identifier("PB.x"));
+        // Used to panic: byte 3 is inside the 3-byte character
+        assert!(!is_pin_identifier("P中.1"));
+        assert!(!is_pin_identifier("Pé.1"));
+        let _ = spans("pin P中.1 P😀.2 ok");
     }
 
     #[test]

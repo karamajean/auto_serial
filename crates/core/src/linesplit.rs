@@ -19,27 +19,34 @@ impl LineSplitter {
     /// Feed raw bytes; `on_line` is called once per complete line.
     pub fn push(&mut self, bytes: &[u8], mut on_line: impl FnMut(&str)) {
         self.leftover.extend_from_slice(bytes);
-        match std::str::from_utf8(&self.leftover) {
-            Ok(valid_str) => {
-                self.line_buffer.push_str(valid_str);
-                self.leftover.clear();
-                Self::drain_lines(&mut self.line_buffer, &mut on_line);
-            }
-            Err(e) => {
-                let valid_up_to = e.valid_up_to();
-                if valid_up_to > 0 {
-                    if let Ok(valid_str) = std::str::from_utf8(&self.leftover[..valid_up_to]) {
-                        self.line_buffer.push_str(valid_str);
-                        Self::drain_lines(&mut self.line_buffer, &mut on_line);
-                    }
+
+        // Decode everything that is available now. Invalid bytes are skipped;
+        // only an incomplete sequence at the very end waits for the next chunk.
+        let mut start = 0;
+        loop {
+            match std::str::from_utf8(&self.leftover[start..]) {
+                Ok(valid_str) => {
+                    self.line_buffer.push_str(valid_str);
+                    start = self.leftover.len();
+                    break;
                 }
-                if let Some(err_len) = e.error_len() {
-                    self.leftover.drain(..valid_up_to + err_len);
-                } else {
-                    self.leftover.drain(..valid_up_to);
+                Err(e) => {
+                    let valid_end = start + e.valid_up_to();
+                    if let Ok(valid_str) = std::str::from_utf8(&self.leftover[start..valid_end]) {
+                        self.line_buffer.push_str(valid_str);
+                    }
+                    match e.error_len() {
+                        Some(err_len) => start = valid_end + err_len,
+                        None => {
+                            start = valid_end;
+                            break;
+                        }
+                    }
                 }
             }
         }
+        self.leftover.drain(..start);
+        Self::drain_lines(&mut self.line_buffer, &mut on_line);
     }
 
     /// Take buffered text that has no newline yet (called on read timeout).
@@ -55,6 +62,8 @@ impl LineSplitter {
 
     /// Take whatever is left when the session ends.
     pub fn finish(&mut self) -> Option<String> {
+        // An incomplete UTF-8 sequence can never be completed now
+        self.leftover.clear();
         if self.line_buffer.is_empty() {
             return None;
         }
@@ -108,10 +117,26 @@ mod tests {
     #[test]
     fn invalid_utf8_is_dropped() {
         let mut sp = LineSplitter::new();
-        // Same as the original CLI: bytes after the invalid one stay in
-        // `leftover` and are only decoded on the next push.
-        assert!(collect(&mut sp, b"a\xffb\n").is_empty());
-        assert_eq!(collect(&mut sp, b"c\n"), vec!["ab", "c"]);
+        // Text after the invalid byte is decoded in the same push
+        assert_eq!(collect(&mut sp, b"a\xffb\n"), vec!["ab"]);
+        assert_eq!(collect(&mut sp, b"c\n"), vec!["c"]);
+    }
+
+    #[test]
+    fn burst_of_invalid_bytes_does_not_stall() {
+        let mut sp = LineSplitter::new();
+        assert_eq!(collect(&mut sp, b"\xff\xfe\x80ok\r\n\xffnext\n"), vec!["ok", "next"]);
+        assert_eq!(sp.take_partial(), None);
+    }
+
+    #[test]
+    fn incomplete_tail_after_invalid_byte_is_kept() {
+        let bytes = "測\n".as_bytes();
+        let mut sp = LineSplitter::new();
+        let mut chunk = b"\xffa".to_vec();
+        chunk.extend_from_slice(&bytes[..2]);
+        assert!(collect(&mut sp, &chunk).is_empty());
+        assert_eq!(collect(&mut sp, &bytes[2..]), vec!["a測"]);
     }
 
     #[test]

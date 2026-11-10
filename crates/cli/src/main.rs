@@ -226,6 +226,7 @@ fn main() {
 
     while app_running.load(Ordering::SeqCst) {
         let mut notified = false;
+        let mut open_error: Option<String> = None;
 
         let (opened_port, port_name) = loop {
             if !app_running.load(Ordering::SeqCst) {
@@ -249,8 +250,23 @@ fn main() {
                     .unwrap_or(false);
 
                 if port_exists {
-                    if let Ok(p) = try_open_port(target) {
-                        break (p, target.clone());
+                    match try_open_port(target) {
+                        Ok(p) => break (p, target.clone()),
+                        Err(e) => {
+                            // Present but cannot be opened: say why, once per reason
+                            // The OS message ends with a period ("存取被拒。")
+                            let reason =
+                                e.to_string().trim().trim_end_matches(['.', '。']).to_string();
+                            if open_error.as_deref() != Some(reason.as_str()) {
+                                println!(
+                                    "{} 無法開啟 {}: {}，持續重試中...",
+                                    "⚠".with(theme.metric_warn),
+                                    target.as_str().with(theme.hw_pin).bold(),
+                                    reason
+                                );
+                                open_error = Some(reason);
+                            }
+                        }
                     }
                 }
             } else {

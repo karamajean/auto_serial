@@ -12,6 +12,7 @@
 use auto_serial_core::linesplit::LineSplitter;
 use auto_serial_core::logfile::prepare_log_path;
 use auto_serial_core::scan::{get_candidate_devices, get_config_path, try_open_port_at};
+use auto_serial_core::timestamp;
 use serialport::{SerialPort, SerialPortType};
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufWriter, Write};
@@ -106,16 +107,22 @@ pub enum Event {
     NoDevice,
     AllBusy,
     Waiting(String),
+    /// The selected port is present but cannot be opened (e.g. in use)
+    OpenFailed {
+        port: String,
+        reason: String,
+    },
     Connected {
         port: String,
         baud: u32,
         log_path: PathBuf,
         log_error: Option<String>,
     },
-    /// Complete lines (without \r\n)
-    Lines(Vec<String>),
+    /// Complete lines (without \r\n) and when they were received
+    /// (`timestamp::now_ms`)
+    Lines(u32, Vec<String>),
     /// Text without a newline yet, e.g. a shell prompt
-    Partial(String),
+    Partial(u32, String),
     Disconnected(String),
 }
 
@@ -190,27 +197,45 @@ fn port_number(name: &str) -> (u32, String) {
 fn run(mut locked_port: Option<String>, ctx: &Ctx, writer: &SharedWriter) {
     loop {
         let mut notified = false;
+        // Why the locked port is not connected yet: `None` = not present,
+        // `Some(reason)` = present but the open failed
+        let mut wait_state: Option<String> = None;
 
         let (port, port_name) = loop {
             if ctx.stopped() {
                 return;
             }
             if let Some(ref target) = locked_port {
-                if !notified {
-                    if !ctx.send(Event::Waiting(target.clone())) {
-                        return;
-                    }
-                    notified = true;
-                }
-
                 let port_exists = serialport::available_ports()
                     .map(|ports| ports.into_iter().any(|p| p.port_name.eq_ignore_ascii_case(target)))
                     .unwrap_or(false);
 
-                if port_exists {
-                    if let Ok(p) = try_open_port_at(target, ctx.baud) {
-                        break (p, target.clone());
+                let state = if port_exists {
+                    match try_open_port_at(target, ctx.baud) {
+                        Ok(p) => break (p, target.clone()),
+                        // The OS message ends with a period ("存取被拒。")
+                        Err(e) => Some(
+                            e.to_string().trim().trim_end_matches(['.', '。']).to_string(),
+                        ),
                     }
+                } else {
+                    None
+                };
+
+                // Report once, and again whenever the reason changes
+                if !notified || state != wait_state {
+                    let ev = match &state {
+                        None => Event::Waiting(target.clone()),
+                        Some(reason) => Event::OpenFailed {
+                            port: target.clone(),
+                            reason: reason.clone(),
+                        },
+                    };
+                    if !ctx.send(ev) {
+                        return;
+                    }
+                    notified = true;
+                    wait_state = state;
                 }
             } else {
                 let candidates = get_candidate_devices();
@@ -306,6 +331,8 @@ fn run_session(
 
     let mut buf = [0u8; 1024];
     let mut splitter = LineSplitter::new();
+    // When the latest bytes arrived; one timestamp per read
+    let mut last_rx = timestamp::now_ms();
 
     loop {
         if ctx.stopped() {
@@ -318,6 +345,7 @@ fn run_session(
         }
         match port.read(&mut buf) {
             Ok(n) if n > 0 => {
+                last_rx = timestamp::now_ms();
                 let mut lines = Vec::new();
                 splitter.push(&buf[..n], |raw_line| {
                     // Write raw line (without ANSI escape codes) to file, same as the CLI
@@ -329,7 +357,7 @@ fn run_session(
                 if let Some(ref mut writer) = file_logger {
                     let _ = writer.flush();
                 }
-                if !lines.is_empty() && !ctx.send(Event::Lines(lines)) {
+                if !lines.is_empty() && !ctx.send(Event::Lines(last_rx, lines)) {
                     return false;
                 }
             }
@@ -340,7 +368,7 @@ fn run_session(
                         let _ = write!(writer, "{}", raw);
                         let _ = writer.flush();
                     }
-                    if !ctx.send(Event::Partial(raw)) {
+                    if !ctx.send(Event::Partial(last_rx, raw)) {
                         return false;
                     }
                 }
@@ -354,7 +382,7 @@ fn run_session(
             let _ = writeln!(writer, "{}", raw);
             let _ = writer.flush();
         }
-        if !ctx.send(Event::Lines(vec![raw])) {
+        if !ctx.send(Event::Lines(last_rx, vec![raw])) {
             return false;
         }
     }
