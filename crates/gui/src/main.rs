@@ -26,7 +26,12 @@ fn main() {
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, |window, cx| {
-            let view = cx.new(|cx| app::SerialApp::new(locked_port, cx));
+            let view = cx.new(|cx| {
+                // Redraw on move / resize so the toolbar's window size stays current
+                // (moving to a monitor with another scale also changes it)
+                cx.observe_window_bounds(window, |_, _, cx| cx.notify()).detach();
+                app::SerialApp::new(locked_port, cx)
+            });
             // Keys go to the board right away, without clicking the window first
             window.focus(&view.read(cx).focus_handle(), cx);
             view

@@ -469,8 +469,21 @@ impl SerialApp {
     }
 
     /// Port / baud selection and the connect button
-    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let connected = self.runner.is_some();
+
+        // Window size in logical pixels, the monitor scale and the physical size
+        let size = window.viewport_size();
+        let scale = window.scale_factor();
+        let (w, h) = (f32::from(size.width), f32::from(size.height));
+        let window_info = format!(
+            "視窗 {:.0}×{:.0} @ {:.0}% = {:.0}×{:.0} px",
+            w,
+            h,
+            scale * 100.,
+            w * scale,
+            h * scale
+        );
 
         // Port menu: auto scan first, then every port present on the system
         let mut port_items: Vec<(String, Option<String>)> = vec![("自動掃描".into(), None)];
@@ -582,6 +595,7 @@ impl SerialApp {
                         }),
                     ),
             )
+            .child(div().ml_auto().text_color(rgb(theme::DIM)).child(window_info))
     }
 }
 
@@ -766,7 +780,7 @@ impl Render for SerialApp {
             .text_color(rgb(theme::TEXT))
             .font_family("Consolas")
             .text_size(px(14.))
-            .child(self.toolbar(cx))
+            .child(self.toolbar(window, cx))
             .child(log_view)
             .child(status_bar)
     }
