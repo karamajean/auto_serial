@@ -84,7 +84,12 @@ pub fn get_candidate_devices() -> Vec<CandidateDevice> {
 }
 
 pub fn try_open_port(port_name: &str) -> io::Result<Box<dyn SerialPort>> {
-    serialport::new(port_name, BAUD)
+    try_open_port_at(port_name, BAUD)
+}
+
+/// Same as [`try_open_port`] with a caller-chosen baud rate (GUI)
+pub fn try_open_port_at(port_name: &str, baud: u32) -> io::Result<Box<dyn SerialPort>> {
+    serialport::new(port_name, baud)
         .timeout(Duration::from_millis(50))
         .open()
         .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))

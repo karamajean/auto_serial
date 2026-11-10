@@ -1,17 +1,18 @@
 //! Main window: highlighted log view (virtualized) + status bar,
 //! key pass-through to the board, clear screen and line selection / copy.
 
-use crate::runner::{self, Event, SharedWriter};
+use crate::runner::{self, Event, Msg, RunnerHandle, Settings, SharedWriter};
 use crate::selection::{self, LineSelection};
 use crate::{input, text, theme};
 use auto_serial_core::highlight::{highlight, Highlighted};
+use auto_serial_core::scan::BAUD;
 use gpui_kit::base::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::ops::Range;
-use std::sync::mpsc::{self, TryRecvError};
+use std::sync::mpsc::{self, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -22,6 +23,19 @@ const DRAIN_INTERVAL: Duration = Duration::from_millis(16);
 const LINE_HEIGHT: f32 = 18.0;
 const BASE_TITLE: &str = "EVB Serial Log";
 const SELECTION_BG: u32 = 0x45475a; // Surface1
+const CONTROL_BG: u32 = 0x313244; // Surface0
+/// Baud rates offered in the toolbar; the default is the CLI's 115200
+const BAUD_RATES: &[u32] = &[
+    9_600, 19_200, 38_400, 57_600, 115_200, 230_400, 460_800, 921_600, 1_000_000, 1_500_000,
+    2_000_000, 3_000_000,
+];
+
+/// Which toolbar drop-down is open
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Menu {
+    Port,
+    Baud,
+}
 
 /// Key context of the log view. Deeper than gpui-base's Root, so these
 /// bindings win over Root's tab (focus next) and ctrl-c (copy).
@@ -114,6 +128,16 @@ pub struct SerialApp {
     /// (seq, display width) of the widest line; the list measures this line
     /// to size its horizontal scroll range
     widest: Option<(u64, usize)>,
+    /// Channel for runner / port scanner messages (cloned into each new run)
+    tx: Sender<Msg>,
+    /// Generation of the current run; events of older runs are ignored
+    gen: u64,
+    /// `None` while disconnected by the user
+    runner: Option<RunnerHandle>,
+    settings: Settings,
+    /// Ports present on the system, refreshed by the port scanner
+    ports: Vec<(String, String)>,
+    menu: Option<Menu>,
     status: (String, u32),
     log_path: String,
     title: String,
@@ -124,7 +148,7 @@ impl SerialApp {
     pub fn new(locked_port: Option<String>, cx: &mut Context<Self>) -> Self {
         let (tx, rx) = mpsc::channel();
         let writer: SharedWriter = Arc::new(Mutex::new(None));
-        runner::spawn(locked_port, tx, writer.clone());
+        runner::spawn_port_scanner(tx.clone());
 
         // Drain runner events in batches; one notify per batch
         cx.spawn(async move |this, cx| loop {
@@ -150,7 +174,7 @@ impl SerialApp {
         })
         .detach();
 
-        Self {
+        let mut app = Self {
             lines: VecDeque::new(),
             next_seq: 0,
             open_line: None,
@@ -160,22 +184,89 @@ impl SerialApp {
             selection: None,
             dragging: false,
             widest: None,
-            status: ("搜尋裝置中...".into(), theme::PROMPT),
+            tx,
+            gen: 0,
+            runner: None,
+            // A COMx argument preselects that port, like the CLI
+            settings: Settings { port: locked_port, baud: BAUD },
+            ports: Vec::new(),
+            menu: None,
+            status: (String::new(), theme::DIM),
             log_path: String::new(),
             title: BASE_TITLE.into(),
             applied_title: String::new(),
+        };
+        app.connect();
+        app
+    }
+
+    /// (Re)start the runner with the current settings
+    fn connect(&mut self) {
+        let previous = self.runner.take().map(RunnerHandle::stop);
+        *self.writer.lock().unwrap() = None;
+        self.gen += 1;
+        self.runner = Some(runner::spawn(
+            self.gen,
+            self.settings.clone(),
+            previous,
+            self.tx.clone(),
+            self.writer.clone(),
+        ));
+        self.close_open_line();
+        self.log_path.clear();
+        self.title = BASE_TITLE.into();
+        self.set_status("搜尋裝置中...", theme::PROMPT);
+    }
+
+    fn disconnect(&mut self) {
+        let Some(handle) = self.runner.take() else {
+            return;
+        };
+        // The thread finishes on its own; a later connect() joins it
+        drop(handle.stop());
+        *self.writer.lock().unwrap() = None;
+        self.close_open_line();
+        self.push_system("○ 已中斷連線".into(), theme::WARN);
+        self.title = BASE_TITLE.into();
+        self.set_status("○ 未連線", theme::DIM);
+    }
+
+    /// Apply a toolbar change; reconnect right away if currently connected
+    fn change_settings(&mut self, port: Option<Option<String>>, baud: Option<u32>, cx: &mut Context<Self>) {
+        self.menu = None;
+        let mut changed = false;
+        if let Some(p) = port {
+            changed |= self.settings.port != p;
+            self.settings.port = p;
         }
+        if let Some(b) = baud {
+            changed |= self.settings.baud != b;
+            self.settings.baud = b;
+        }
+        if changed && self.runner.is_some() {
+            self.connect();
+        }
+        cx.notify();
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
     }
 
-    fn apply(&mut self, events: Vec<Event>) {
+    fn apply(&mut self, msgs: Vec<Msg>) {
         // Follow new output only if the view is already at the bottom
         let follow = self.scroll.is_scrolled_to_end().unwrap_or(true);
 
-        for ev in events {
+        for msg in msgs {
+            let ev = match msg {
+                Msg::Ports(ports) => {
+                    self.ports = ports;
+                    continue;
+                }
+                // Drop events from a run that was stopped or replaced
+                Msg::Runner(gen, ev) if gen == self.gen && self.runner.is_some() => ev,
+                Msg::Runner(..) => continue,
+            };
             match ev {
                 Event::Lines(lines) => {
                     for line in lines {
@@ -207,9 +298,12 @@ impl SerialApp {
                     self.set_status(&format!("正在等待 {} 上線並連線...", port), theme::PROMPT);
                     self.title = BASE_TITLE.into();
                 }
-                Event::Connected { port, log_path, log_error } => {
-                    self.set_status(&format!("● 已連線 {}", port), theme::AVAILABLE);
-                    self.push_system(format!("● 已成功連線至 {}", port), theme::AVAILABLE);
+                Event::Connected { port, baud, log_path, log_error } => {
+                    self.set_status(&format!("● 已連線 {} @ {}", port, baud), theme::AVAILABLE);
+                    self.push_system(
+                        format!("● 已成功連線至 {} ({} bps)", port, baud),
+                        theme::AVAILABLE,
+                    );
                     self.log_path = match log_error {
                         None => format!("日誌: {}", log_path.display()),
                         Some(e) => format!("無法建立日誌檔案 {}: {}", log_path.display(), e),
@@ -303,7 +397,7 @@ impl SerialApp {
     /// Write to the board; ignored while disconnected (the reader thread
     /// notices a broken port on its own).
     fn send(&self, bytes: &[u8]) {
-        if let Some(port) = self.writer.lock().unwrap().as_mut() {
+        if let Some((_, port)) = self.writer.lock().unwrap().as_mut() {
             let _ = port.write_all(bytes);
         }
     }
@@ -366,6 +460,197 @@ impl SerialApp {
             }
         }
     }
+}
+
+impl SerialApp {
+    fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
+        self.menu = if self.menu == Some(menu) { None } else { Some(menu) };
+        cx.notify();
+    }
+
+    /// Port / baud selection and the connect button
+    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let connected = self.runner.is_some();
+
+        // Port menu: auto scan first, then every port present on the system
+        let mut port_items: Vec<(String, Option<String>)> = vec![("自動掃描".into(), None)];
+        for (name, desc) in &self.ports {
+            let label = if desc.is_empty() { name.clone() } else { format!("{}  {}", name, desc) };
+            port_items.push((label, Some(name.clone())));
+        }
+        if let Some(p) = &self.settings.port {
+            if !self.ports.iter().any(|(n, _)| n.eq_ignore_ascii_case(p)) {
+                port_items.push((format!("{}  (未偵測到)", p), Some(p.clone())));
+            }
+        }
+        let port_menu = port_items
+            .into_iter()
+            .enumerate()
+            .map(|(i, (label, value))| {
+                let current = value == self.settings.port;
+                menu_item(("port-item", i), label, current).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.change_settings(Some(value.clone()), None, cx);
+                    }),
+                )
+            })
+            .collect();
+
+        let baud_menu = BAUD_RATES
+            .iter()
+            .enumerate()
+            .map(|(i, &baud)| {
+                let current = baud == self.settings.baud;
+                menu_item(("baud-item", i), baud.to_string(), current).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.change_settings(None, Some(baud), cx);
+                    }),
+                )
+            })
+            .collect();
+
+        let port_label = self.settings.port.clone().unwrap_or_else(|| "自動掃描".into());
+
+        div()
+            .h(px(32.))
+            .px_2()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .whitespace_nowrap()
+            .bg(rgb(theme::MANTLE))
+            .child(div().text_color(rgb(theme::DIM)).child("埠"))
+            .child(dropdown(
+                "port",
+                port_label,
+                140.,
+                self.menu == Some(Menu::Port),
+                port_menu,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_menu(Menu::Port, cx);
+                }),
+            ))
+            .child(div().ml_2().text_color(rgb(theme::DIM)).child("速率"))
+            .child(dropdown(
+                "baud",
+                self.settings.baud.to_string(),
+                100.,
+                self.menu == Some(Menu::Baud),
+                baud_menu,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_menu(Menu::Baud, cx);
+                }),
+            ))
+            .child(div().text_color(rgb(theme::DIM)).child("bps"))
+            .child(
+                div()
+                    .id("connect")
+                    .ml_2()
+                    .px_3()
+                    .h(px(22.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rgb(theme::BORDER))
+                    .cursor_pointer()
+                    .map(|d| {
+                        if connected {
+                            d.bg(rgb(CONTROL_BG)).child("中斷")
+                        } else {
+                            d.bg(rgb(theme::PROMPT)).text_color(rgb(theme::BASE)).child("連線")
+                        }
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.menu = None;
+                            if this.runner.is_some() {
+                                this.disconnect();
+                            } else {
+                                this.connect();
+                            }
+                            cx.notify();
+                        }),
+                    ),
+            )
+    }
+}
+
+/// A drop-down: a trigger showing the current value and, when open, a list
+/// of options painted above the log view
+fn dropdown(
+    id: &'static str,
+    value: impl Into<SharedString>,
+    min_width: f32,
+    open: bool,
+    items: Vec<Stateful<Div>>,
+    on_toggle: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let trigger = div()
+        .id(id)
+        .min_w(px(min_width))
+        .h(px(22.))
+        .px_2()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .rounded(px(4.))
+        .bg(rgb(CONTROL_BG))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .cursor_pointer()
+        .child(value.into())
+        .child(div().text_color(rgb(theme::DIM)).child("▾"))
+        .on_mouse_down(MouseButton::Left, on_toggle);
+
+    div().relative().child(trigger).when(open, |d| {
+        d.child(
+            deferred(
+                div()
+                    .id((id, 1usize))
+                    .absolute()
+                    .top(px(24.))
+                    .left_0()
+                    .min_w(px(min_width))
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
+                    .occlude()
+                    .py_1()
+                    .rounded(px(4.))
+                    .bg(rgb(CONTROL_BG))
+                    .border_1()
+                    .border_color(rgb(theme::BORDER))
+                    // Clicks inside the menu must not reach the root's close handler
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .children(items),
+            )
+            .with_priority(1),
+        )
+    })
+}
+
+fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>, current: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px_2()
+        .h(px(LINE_HEIGHT + 4.))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(SELECTION_BG)))
+        .when(current, |d| d.text_color(rgb(theme::AVAILABLE)))
+        .child(label.into())
 }
 
 impl Render for SerialApp {
@@ -468,10 +753,20 @@ impl Render for SerialApp {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, _| this.dragging = false),
             )
+            // A click anywhere outside an open drop-down closes it
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    if this.menu.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
             .bg(rgb(theme::BASE))
             .text_color(rgb(theme::TEXT))
             .font_family("Consolas")
             .text_size(px(14.))
+            .child(self.toolbar(cx))
             .child(log_view)
             .child(status_bar)
     }

@@ -314,6 +314,21 @@ Phase 1 的 GUI 會自己寫一份 event-driven 的 runner，共用 core 的函�
 | 焦點 | 開啟視窗時就把焦點設在 Log 畫面，按鍵不用先點視窗；點擊任何一行也會取回焦點 |
 | 驗證（這台電腦沒接板子，螢幕鎖定） | 用 `PostMessage` 送鍵盤/滑鼠訊息，搭配暫時加入、驗證後已移除的測試程式（印出送出的 bytes、注入範例 Log）：a/Enter/Tab/Backspace/Esc 送出的 bytes 正確、方向鍵被忽略、拖曳選取有底色、沒選取時 Ctrl+C 送出 `0x03`、有選取時 Ctrl+C 的剪貼簿內容正確、Ctrl+L 清空畫面。**實際接序列埠的送收還沒有在 EVB 上驗證** |
 | 已知限制 | 不支援中文輸入法輸入（D1）；選取是整行，不是字元；複製出來的 Tab 已經變成 4 個空格 |
+| EVB 實測（2026-11-10） | MA35D1 EVB 上 GUI 自動連上 COM4、開機訊息高亮、log 寫入正常（tested on hardware） |
+
+### Phase 2 之後的修正與 Phase 3 部分項目（2026-11-10）
+
+| 項目 | 內容 |
+|---|---|
+| 長行 | 不換行，改成水平捲動：`uniform_list` 用 `Unconstrained` 寬度，以最寬的一行（CJK 算 2 格估算）決定捲動範圍；疊一層 gpui-base `Scrollbar`，Shift+滾輪也能左右捲 |
+| 狀態列 | 狀態與快捷鍵提示固定寬度，log 路徑用中間省略（`text_ellipsis_middle`），資料夾和檔名都看得到 |
+| 工具列 | 上方新增：**埠**下拉（「自動掃描」+ 系統上所有 COM port，每秒重新掃描一次）、**速率**下拉（9600～3000000，預設 115200）、**連線/中斷**按鈕。換埠或換速率時，若正在連線就立即重新連線 |
+| 自動掃描 | 行為同 CLI：只挑 USB 候選裝置、跳過被佔用的、記在 `.last_com`，連上後鎖定該埠等它重連。手動選埠時下拉清單列出所有 COM port（不只 USB） |
+| runner 重啟 | 每次連線有一個 generation 編號，UI 忽略舊 run 的事件；停止用 `AtomicBool`，等待與讀取迴圈約 50 ms 內會發現；新 run 先 `join` 舊的 thread，確保 port 已釋放再開。`SharedWriter` 也帶 generation，舊 run 結束時不會清掉新 run 的 handle |
+| core | 新增 `try_open_port_at(port, baud)`；原本的 `try_open_port` 改成呼叫它並固定 115200，CLI 行為不變 |
+| 指令列參數 | `auto_serial_gui COMx` 仍可用，會預先選好該埠 |
+| 驗證 | 用 `PostMessage` 點擊：埠下拉列出 COM4、選 COM4 後重連、改 921600 後重連、中斷/連線切換，狀態列與標題正確（COM4 有接 EVB，但沒有在 921600 下實際收資料） |
+| 測試環境附註 | 在設了 `NO_COLOR` 的 shell 裡跑 `cargo test`，crossterm 不輸出顏色碼，golden test 會失敗；這是環境問題，在沒有 `NO_COLOR` 的 shell 下全部通過 |
 
 ---
 
