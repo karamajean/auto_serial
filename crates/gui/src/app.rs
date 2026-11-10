@@ -5,6 +5,7 @@ use crate::runner::{self, Event, SharedWriter};
 use crate::selection::{self, LineSelection};
 use crate::{input, text, theme};
 use auto_serial_core::highlight::{highlight, Highlighted};
+use gpui_kit::base::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::VecDeque;
@@ -110,6 +111,9 @@ pub struct SerialApp {
     writer: SharedWriter,
     selection: Option<LineSelection>,
     dragging: bool,
+    /// (seq, display width) of the widest line; the list measures this line
+    /// to size its horizontal scroll range
+    widest: Option<(u64, usize)>,
     status: (String, u32),
     log_path: String,
     title: String,
@@ -155,6 +159,7 @@ impl SerialApp {
             writer,
             selection: None,
             dragging: false,
+            widest: None,
             status: ("搜尋裝置中...".into(), theme::PROMPT),
             log_path: String::new(),
             title: BASE_TITLE.into(),
@@ -224,6 +229,15 @@ impl SerialApp {
         while self.lines.len() > MAX_LINES {
             self.lines.pop_front();
         }
+        // The widest line was dropped by the scrollback cap: find the next one
+        let front = self.lines.front().map(|l| l.seq);
+        if self.widest.is_some_and(|(seq, _)| front.is_none_or(|f| seq < f)) {
+            self.widest = self
+                .lines
+                .iter()
+                .map(|l| (l.seq, text::display_width(&l.text)))
+                .max_by_key(|&(_, w)| w);
+        }
         if follow {
             self.scroll.scroll_to_bottom();
         }
@@ -250,7 +264,7 @@ impl SerialApp {
             }
             None => (self.take_seq(), text),
         };
-        self.lines.push_back(LogLine::from_serial(seq, &raw));
+        self.push_line(LogLine::from_serial(seq, &raw));
         if !complete {
             self.open_line = Some(raw);
         }
@@ -263,7 +277,23 @@ impl SerialApp {
     fn push_system(&mut self, msg: String, color: u32) {
         self.close_open_line();
         let seq = self.take_seq();
-        self.lines.push_back(LogLine::system(seq, msg, color));
+        self.push_line(LogLine::system(seq, msg, color));
+    }
+
+    fn push_line(&mut self, line: LogLine) {
+        let width = text::display_width(&line.text);
+        match self.widest {
+            // Same seq: an open line that grew (or was rewritten)
+            Some((seq, w)) if seq != line.seq && w >= width => {}
+            _ => self.widest = Some((line.seq, width)),
+        }
+        self.lines.push_back(line);
+    }
+
+    /// Index of the widest line in `lines`, for `with_width_from_item`
+    fn widest_index(&self) -> Option<usize> {
+        let (seq, _) = self.widest?;
+        self.lines.binary_search_by_key(&seq, |l| l.seq).ok()
     }
 
     fn set_status(&mut self, msg: &str, color: u32) {
@@ -298,6 +328,7 @@ impl SerialApp {
         self.lines.clear();
         self.open_line = None;
         self.selection = None;
+        self.widest = None;
         cx.notify();
     }
 
@@ -375,9 +406,27 @@ impl Render for SerialApp {
             }),
         )
         .track_scroll(&self.scroll)
-        .flex_grow(1.)
+        // Long lines are not wrapped: scroll horizontally (scrollbar or Shift+wheel)
+        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+        .with_width_from_item(self.widest_index())
+        .size_full()
         .px_2();
 
+        // Scrollbars are overlaid on the list so they stay pinned to the viewport
+        let log_view = div()
+            .flex_grow(1.)
+            .min_h_0()
+            .relative()
+            .child(list)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always)),
+            );
+
+        // Status and hint keep their size; the log path shrinks with a middle
+        // ellipsis so both the folder and the file name stay readable
         let status_bar = div()
             .h(px(24.))
             .px_2()
@@ -385,13 +434,23 @@ impl Render for SerialApp {
             .flex_row()
             .items_center()
             .gap_4()
+            .whitespace_nowrap()
             .bg(rgb(theme::MANTLE))
-            .child(div().text_color(rgb(self.status.1)).child(self.status.0.clone()))
-            .child(div().flex_grow(1.).text_color(rgb(theme::DIM)).child(self.log_path.clone()))
+            .child(div().flex_none().text_color(rgb(self.status.1)).child(self.status.0.clone()))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis_middle()
                     .text_color(rgb(theme::DIM))
-                    .child("Ctrl+L 清除畫面 · Ctrl+C 複製選取 / 無選取時送出中斷"),
+                    .child(self.log_path.clone()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(rgb(theme::DIM))
+                    .child("Ctrl+L 清除 · Ctrl+C 複製/中斷"),
             );
 
         div()
@@ -413,7 +472,7 @@ impl Render for SerialApp {
             .text_color(rgb(theme::TEXT))
             .font_family("Consolas")
             .text_size(px(14.))
-            .child(list)
+            .child(log_view)
             .child(status_bar)
     }
 }

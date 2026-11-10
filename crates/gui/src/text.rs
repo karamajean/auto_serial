@@ -37,6 +37,25 @@ pub fn sanitize(line: &str) -> (String, bool) {
     (out, had_ansi)
 }
 
+/// Approximate width in monospace cells (CJK / fullwidth = 2). Only used to
+/// pick the widest line for horizontal scrolling, so it need not be exact.
+pub fn display_width(s: &str) -> usize {
+    s.chars()
+        .map(|c| match c as u32 {
+            0x1100..=0x115F
+            | 0x2E80..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1FAFF
+            | 0x20000..=0x3FFFD => 2,
+            _ => 1,
+        })
+        .sum()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,5 +79,11 @@ mod tests {
     fn unterminated_escape() {
         assert_eq!(sanitize("x\x1b[12"), ("x".to_string(), true));
         assert_eq!(sanitize("x\x1b"), ("x".to_string(), true));
+    }
+
+    #[test]
+    fn width_counts_cjk_as_two() {
+        assert_eq!(display_width("COM4"), 4);
+        assert_eq!(display_width("已連線 COM4"), 11);
     }
 }
