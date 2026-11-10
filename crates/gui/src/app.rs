@@ -477,12 +477,10 @@ impl SerialApp {
         let scale = window.scale_factor();
         let (w, h) = (f32::from(size.width), f32::from(size.height));
         let window_info = format!(
-            "視窗 {:.0}×{:.0} @ {:.0}% = {:.0}×{:.0} px",
-            w,
-            h,
-            scale * 100.,
+            "{:.0}×{:.0} px @ {:.0}%",
             w * scale,
-            h * scale
+            h * scale,
+            scale * 100.
         );
 
         // Port menu: auto scan first, then every port present on the system
@@ -595,7 +593,17 @@ impl SerialApp {
                         }),
                     ),
             )
-            .child(div().ml_auto().text_color(rgb(theme::DIM)).child(window_info))
+            // Shrinks with an ellipsis when the window is narrow
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .text_right()
+                    .text_color(rgb(theme::DIM))
+                    .child(window_info),
+            )
     }
 }
 
@@ -747,7 +755,9 @@ impl Render for SerialApp {
             )
             .child(
                 div()
-                    .flex_none()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
                     .text_color(rgb(theme::DIM))
                     .child("Ctrl+L 清除 · Ctrl+C 複製/中斷"),
             );
