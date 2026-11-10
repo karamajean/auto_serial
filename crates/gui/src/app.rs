@@ -875,6 +875,12 @@ impl Render for SerialApp {
                     .text_ellipsis()
                     .text_color(theme::c(theme::DIM))
                     .child("Ctrl+L 清除 · Ctrl+C 複製/中斷"),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(theme::c(theme::DIM))
+                    .child(concat!("v", env!("CARGO_PKG_VERSION"))),
             );
 
         div()

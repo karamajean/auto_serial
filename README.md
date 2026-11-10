@@ -189,3 +189,7 @@ GUI 的資料流：
 - [專案功能與多開機制](docs/2026-11-03-project-analysis.md)
 - [彩色主題、清屏與 log 存檔](docs/2026-11-04-colorful-theme-and-log-highlighter.md)
 - [GUI 前端規劃與實作紀錄](docs/2026-11-09-gpui-gui-plan.md)
+
+## 授權
+
+[MIT](LICENSE)

@@ -3,6 +3,11 @@ resolver = "2"
 members = ["crates/core", "crates/cli", "crates/gui"]
 default-members = ["crates/cli"]
 
+# One version for the whole workspace; the crates inherit it
+[workspace.package]
+version = "0.2.0"
+license = "MIT"
+
 [profile.release]
 opt-level = "z"
 lto = true

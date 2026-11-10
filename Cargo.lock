@@ -439,7 +439,7 @@ dependencies = [
 
 [[package]]
 name = "auto_serial"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "auto_serial_core",
  "crossterm",
@@ -448,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "auto_serial_core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "serialport",
@@ -456,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "auto_serial_gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "auto_serial_core",
  "gpui-kit",

@@ -193,3 +193,7 @@ These are written in Traditional Chinese.
 - [Features and multi-instance behavior](docs/2026-11-03-project-analysis.md)
 - [Color theme, clear screen and log files](docs/2026-11-04-colorful-theme-and-log-highlighter.md)
 - [GUI front end: plan and implementation notes](docs/2026-11-09-gpui-gui-plan.md)
+
+## License
+
+[MIT](LICENSE)
