@@ -201,6 +201,10 @@ fn run(mut locked_port: Option<String>, ctx: &Ctx, writer: &SharedWriter) {
         // `Some(reason)` = present but the open failed
         let mut wait_state: Option<String> = None;
 
+        // Last candidate list reported (port, available); while every port
+        // stays busy the scan repeats every 2 s and must not flood the log
+        let mut last_list: Vec<(String, bool)> = Vec::new();
+
         let (port, port_name) = loop {
             if ctx.stopped() {
                 return;
@@ -240,6 +244,7 @@ fn run(mut locked_port: Option<String>, ctx: &Ctx, writer: &SharedWriter) {
             } else {
                 let candidates = get_candidate_devices();
                 if candidates.is_empty() {
+                    last_list.clear();
                     if !notified {
                         if !ctx.send(Event::NoDevice) {
                             return;
@@ -263,8 +268,13 @@ fn run(mut locked_port: Option<String>, ctx: &Ctx, writer: &SharedWriter) {
                             available,
                         });
                     }
-                    if !ctx.send(Event::PortList(list)) {
-                        return;
+                    let key: Vec<(String, bool)> =
+                        list.iter().map(|p| (p.port_name.clone(), p.available)).collect();
+                    if key != last_list {
+                        if !ctx.send(Event::PortList(list)) {
+                            return;
+                        }
+                        last_list = key;
                     }
 
                     if let Some((port, name)) = chosen {
