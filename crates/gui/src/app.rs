@@ -410,6 +410,12 @@ impl SerialApp {
     }
 
     fn on_clear_screen(&mut self, _: &ClearScreen, _: &mut Window, cx: &mut Context<Self>) {
+        self.clear_screen(cx);
+    }
+
+    /// Clear the screen and scrollback (Ctrl+L or the toolbar icon); the log
+    /// file is not affected
+    fn clear_screen(&mut self, cx: &mut Context<Self>) {
         self.lines.clear();
         self.open_line = None;
         self.selection = None;
@@ -600,20 +606,29 @@ impl SerialApp {
                     .child(window_info),
             )
             .child(divider())
+            .child(icon_button(
+                "clear",
+                "🗑",
+                theme::DIM,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.menu = None;
+                    this.clear_screen(cx);
+                }),
+            ))
             .child(theme_toggle(cx))
     }
 }
 
-/// Thin vertical line between toolbar groups
-fn divider() -> Div {
-    div().flex_none().w(px(1.)).h(px(16.)).bg(theme::c(theme::BORDER))
-}
-
-/// Dark / light switch; the icon shows the theme a click switches to
-fn theme_toggle(cx: &mut Context<SerialApp>) -> Stateful<Div> {
-    let light = theme::is_light();
+/// A small square button showing a symbol glyph
+fn icon_button(
+    id: &'static str,
+    glyph: &'static str,
+    color: u32,
+    on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     div()
-        .id("theme")
+        .id(id)
         .flex_none()
         .w(px(24.))
         .h(px(22.))
@@ -624,17 +639,30 @@ fn theme_toggle(cx: &mut Context<SerialApp>) -> Stateful<Div> {
         .cursor_pointer()
         .hover(|s| s.bg(theme::c(SELECTION_BG)))
         .font_family("Segoe UI Symbol")
-        .text_color(theme::c(if light { theme::PROMPT } else { theme::WARN }))
-        .child(if light { "☾" } else { "☀" })
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                this.menu = None;
-                theme::set_light(!theme::is_light());
-                cx.notify();
-            }),
-        )
+        .text_color(theme::c(color))
+        .child(glyph)
+        .on_mouse_down(MouseButton::Left, on_click)
+}
+
+/// Thin vertical line between toolbar groups
+fn divider() -> Div {
+    div().flex_none().w(px(1.)).h(px(16.)).bg(theme::c(theme::BORDER))
+}
+
+/// Dark / light switch; the icon shows the theme a click switches to
+fn theme_toggle(cx: &mut Context<SerialApp>) -> Stateful<Div> {
+    let light = theme::is_light();
+    icon_button(
+        "theme",
+        if light { "☾" } else { "☀" },
+        if light { theme::PROMPT } else { theme::WARN },
+        cx.listener(|this, _: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            this.menu = None;
+            theme::set_light(!theme::is_light());
+            cx.notify();
+        }),
+    )
 }
 
 /// A drop-down: a trigger showing the current value and, when open, a list
