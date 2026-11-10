@@ -1,0 +1,9 @@
+[package]
+name = "auto_serial_gui"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+auto_serial_core = { path = "../core" }
+serialport = "4.7"
+gpui-kit = { version = "=0.9.0", default-features = false }

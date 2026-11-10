@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/cli"]
+members = ["crates/core", "crates/cli", "crates/gui"]
 default-members = ["crates/cli"]
 
 [profile.release]
@@ -9,3 +9,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# GUI renders on the GPU; favor speed over size for this package only
+[profile.release.package.auto_serial_gui]
+opt-level = 3

@@ -290,6 +290,18 @@ CLI 的 `highlighter.rs` 改成「core span + `Theme::color(StyleKind)` → ANSI
 
 Phase 1 的 GUI 會自己寫一份 event-driven 的 runner，共用 core 的函式。§2.2 的 Event / Command 型別就放在 GUI 這邊，不放進 core。
 
+### Phase 1 的實際做法
+
+| 項目 | 內容 |
+|---|---|
+| Toolchain | `gpui-pre 0.3.11` 用到 `std::hint::cold_path`，1.94.1 無法編譯。新增 `rust-toolchain.toml`，固定用 **1.99.1**（另外安裝，全域預設的 stable 不變） |
+| 相依 | `crates/gui`：`gpui-kit = { version = "=0.9.0", default-features = false }`、`serialport`、`auto_serial_core` |
+| `runner.rs` | 背景 thread，連線策略和 CLI 相同；用 `std::sync::mpsc` 送出 `Event`（PortList / NoDevice / AllBusy / Waiting / Connected / Lines / Partial / Disconnected）；log 檔的寫法和 CLI 相同 |
+| `app.rs` | UI 端每 16 ms 把 channel 裡的事件一次取完、套用，只通知重繪一次；`uniform_list` 只畫看得到的行，每行固定高度、不換行；只有原本就在最底部時才自動捲到底；歷史上限 10 萬行；`Partial` 會和下一段文字接成同一行 |
+| `text.rs` | 去掉 ANSI 色碼、Tab 換成 4 個空格、其他控制字元刪掉；原本含 ANSI 的行以純文字顯示，不套高亮 |
+| DPI | `gpui-pre` 預設的 `windows-manifest` feature 已經嵌入 PerMonitorV2 manifest，**不需要**另外處理（已確認 exe 內含 `dpiAwareness`） |
+| 驗證方式附註 | 截圖驗證時，截圖用的程式本身要是 DPI-aware，否則在 150% 縮放下只會截到視窗左上角，看起來像版面被切掉 |
+
 ---
 
 ## 附錄：本文件沒有做的事
