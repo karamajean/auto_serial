@@ -2,7 +2,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod input;
 mod runner;
+mod selection;
 mod text;
 mod theme;
 
@@ -14,6 +16,7 @@ fn main() {
 
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
+        app::bind_keys(cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
@@ -22,8 +25,11 @@ fn main() {
             ))),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |_, cx| {
-            cx.new(|cx| app::SerialApp::new(locked_port, cx))
+        gpui_kit::open_window(options, cx, |window, cx| {
+            let view = cx.new(|cx| app::SerialApp::new(locked_port, cx));
+            // Keys go to the board right away, without clicking the window first
+            window.focus(&view.read(cx).focus_handle(), cx);
+            view
         })
         .expect("failed to open window");
     });

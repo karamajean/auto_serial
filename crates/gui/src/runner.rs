@@ -13,10 +13,15 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
+
+/// Write side of the connected port, shared with the UI for key input.
+/// `None` while not connected.
+pub type SharedWriter = Arc<Mutex<Option<Box<dyn SerialPort>>>>;
 
 pub struct PortStatus {
     pub port_name: String,
@@ -43,11 +48,11 @@ pub enum Event {
 }
 
 /// Start the runner thread. It stops when the UI drops the receiver.
-pub fn spawn(locked_port: Option<String>, tx: Sender<Event>) {
-    thread::spawn(move || run(locked_port, tx));
+pub fn spawn(locked_port: Option<String>, tx: Sender<Event>, writer: SharedWriter) {
+    thread::spawn(move || run(locked_port, tx, writer));
 }
 
-fn run(mut locked_port: Option<String>, tx: Sender<Event>) {
+fn run(mut locked_port: Option<String>, tx: Sender<Event>, writer: SharedWriter) {
     loop {
         let mut notified = false;
 
@@ -116,7 +121,9 @@ fn run(mut locked_port: Option<String>, tx: Sender<Event>) {
             thread::sleep(POLL_INTERVAL);
         };
 
-        if !run_session(port, &port_name, &tx) {
+        let alive = run_session(port, &port_name, &tx, &writer);
+        *writer.lock().unwrap() = None;
+        if !alive {
             return;
         }
         if tx.send(Event::Disconnected(port_name)).is_err() {
@@ -127,7 +134,12 @@ fn run(mut locked_port: Option<String>, tx: Sender<Event>) {
 }
 
 /// Read until the port fails. Returns false if the UI has gone away.
-fn run_session(mut port: Box<dyn SerialPort>, port_name: &str, tx: &Sender<Event>) -> bool {
+fn run_session(
+    mut port: Box<dyn SerialPort>,
+    port_name: &str,
+    tx: &Sender<Event>,
+    writer: &SharedWriter,
+) -> bool {
     let log_path = prepare_log_path(port_name);
     let (mut file_logger, log_error) = match OpenOptions::new().create(true).append(true).open(&log_path) {
         Ok(file) => (Some(BufWriter::new(file)), None),
@@ -142,6 +154,9 @@ fn run_session(mut port: Box<dyn SerialPort>, port_name: &str, tx: &Sender<Event
     {
         return false;
     }
+
+    // Key input from the UI goes through a cloned handle
+    *writer.lock().unwrap() = port.try_clone().ok();
 
     let mut buf = [0u8; 1024];
     let mut splitter = LineSplitter::new();

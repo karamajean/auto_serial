@@ -302,6 +302,19 @@ Phase 1 的 GUI 會自己寫一份 event-driven 的 runner，共用 core 的函�
 | DPI | `gpui-pre` 預設的 `windows-manifest` feature 已經嵌入 PerMonitorV2 manifest，**不需要**另外處理（已確認 exe 內含 `dpiAwareness`） |
 | 驗證方式附註 | 截圖驗證時，截圖用的程式本身要是 DPI-aware，否則在 150% 縮放下只會截到視窗左上角，看起來像版面被切掉 |
 
+### Phase 2 的實際做法
+
+| 項目 | 內容 |
+|---|---|
+| 送出按鍵 | `runner` 在連線期間提供 `SharedWriter`（port 的 `try_clone`），斷線時清成 `None`。`input.rs` 的對應方式和 CLI 相同：可列印字元送 UTF-8、Enter→`\r`、Backspace→`0x08`、Esc→`0x1b`、Tab→`\t`；方向鍵、F 鍵、Ctrl/Alt 組合鍵都忽略 |
+| 按鍵優先權 | gpui-base 的 `Root` 把 `tab` 綁成切換焦點、`ctrl-c` 綁成複製。GPUI 是先比對 keybinding 再觸發 `on_key_down`，所以在更深一層的 key context `SerialLog` 綁定 `tab`→SendTab、`shift-tab`→忽略、`ctrl-c`→CopyOrInterrupt、`ctrl-l`→ClearScreen |
+| D2 Ctrl+C | 有選取時：複製選取的行（CRLF 分隔、不含色碼），並清除選取；沒有選取時：送出 `0x03` |
+| 清畫面 | Ctrl+L 清空畫面、歷史和選取，**log 檔不受影響** |
+| 選取 | 以整行為單位（風險 R3 的做法）：點擊選一行、拖曳選多行、Shift+點擊延伸；每行用遞增的序號識別，被歷史上限移除的行不影響選取。沒有使用 gpui-base 的 `SelectableText`：它不支援高亮，而且共用 handle 時，後註冊的 row 會覆蓋前面的 |
+| 焦點 | 開啟視窗時就把焦點設在 Log 畫面，按鍵不用先點視窗；點擊任何一行也會取回焦點 |
+| 驗證（這台電腦沒接板子，螢幕鎖定） | 用 `PostMessage` 送鍵盤/滑鼠訊息，搭配暫時加入、驗證後已移除的測試程式（印出送出的 bytes、注入範例 Log）：a/Enter/Tab/Backspace/Esc 送出的 bytes 正確、方向鍵被忽略、拖曳選取有底色、沒選取時 Ctrl+C 送出 `0x03`、有選取時 Ctrl+C 的剪貼簿內容正確、Ctrl+L 清空畫面。**實際接序列埠的送收還沒有在 EVB 上驗證** |
+| 已知限制 | 不支援中文輸入法輸入（D1）；選取是整行，不是字元；複製出來的 Tab 已經變成 4 個空格 |
+
 ---
 
 ## 附錄：本文件沒有做的事
