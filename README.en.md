@@ -35,7 +35,7 @@ auto_serial.exe              scan and connect automatically
 auto_serial.exe COM4         connect to COM4 only
 ```
 
-Once connected, the window title becomes `EVB Serial Log - COMx`, the GUI status bar shows the port and baud rate, and the log is written to the `logs/` folder.
+The GUI window title is `AutoSerial v<version>` (the CLI terminal title also gets the port once connected, for example `AutoSerial v0.2.1 - COM4`). Once connected, the GUI status bar shows the port and baud rate, and the log is written to the `logs/` folder.
 
 ## Features
 
@@ -193,6 +193,22 @@ These are written in Traditional Chinese.
 - [Features and multi-instance behavior](docs/2026-11-03-project-analysis.md)
 - [Color theme, clear screen and log files](docs/2026-11-04-colorful-theme-and-log-highlighter.md)
 - [GUI front end: plan and implementation notes](docs/2026-11-09-gpui-gui-plan.md)
+
+## Changelog
+
+### 0.2.1
+
+- Fixed key input occasionally stalling for 1-2 seconds (GUI and CLI): Windows serial handles are synchronous, so the reader thread's `read` blocked key writes. The read timeout is now 5 ms and data is read only when it is pending
+- The window title is now `AutoSerial v<version>` in both the GUI and the CLI; the GUI title no longer includes the port, and the version at the right of the status bar is removed
+- The window size readout in the GUI toolbar is disabled for now
+
+### 0.2.0
+
+- The GUI window title and status show the version
+- The GUI can show a receive timestamp on each line
+- The GUI supports shell line editing and handles serial port errors more robustly
+- The GUI reports the candidate device list only when it changes
+- Added the MIT license and the Traditional Chinese and English READMEs
 
 ## License
 

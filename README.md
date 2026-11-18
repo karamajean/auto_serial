@@ -35,7 +35,7 @@ auto_serial.exe              自動掃描並連線
 auto_serial.exe COM4         只連 COM4
 ```
 
-連上後視窗標題會變成 `EVB Serial Log - COMx`，GUI 狀態列顯示「● 已連線 COM4 @ 115200」，同時開始把 log 寫到 `logs/` 資料夾。
+GUI 的視窗標題是 `AutoSerial v版號`（CLI 的終端機標題連上後會再加上埠號，例如 `AutoSerial v0.2.1 - COM4`）。連上後 GUI 狀態列顯示「● 已連線 COM4 @ 115200」，同時開始把 log 寫到 `logs/` 資料夾。
 
 ## 功能
 
@@ -189,6 +189,22 @@ GUI 的資料流：
 - [專案功能與多開機制](docs/2026-11-03-project-analysis.md)
 - [彩色主題、清屏與 log 存檔](docs/2026-11-04-colorful-theme-and-log-highlighter.md)
 - [GUI 前端規劃與實作紀錄](docs/2026-11-09-gpui-gui-plan.md)
+
+## 更新紀錄
+
+### 0.2.1
+
+- 修正按鍵輸入偶爾卡 1~2 秒的問題（GUI 與 CLI）：Windows 的序列埠 handle 是同步的，讀取執行緒的 `read` 會擋住按鍵寫入。現在讀取逾時縮短為 5 ms，且只在有資料時才讀取
+- 視窗標題改為 `AutoSerial v版號`（GUI 與 CLI 一致）；GUI 標題不再附埠號，狀態列右側的版號移除
+- GUI 工具列暫時停用視窗尺寸顯示
+
+### 0.2.0
+
+- GUI 視窗標題與狀態顯示版號
+- GUI 每行可顯示接收時間戳
+- GUI 支援 shell 行編輯，並加強序列埠異常的處理
+- GUI 候選裝置清單只在內容改變時才回報
+- 加入 MIT 授權與繁體中文、英文 README
 
 ## 授權
 
