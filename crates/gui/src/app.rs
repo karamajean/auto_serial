@@ -24,7 +24,8 @@ const DRAIN_INTERVAL: Duration = Duration::from_millis(16);
 const LINE_HEIGHT: f32 = 18.0;
 /// Thickness of the gpui-base scrollbar (its private `WIDTH`)
 const SCROLLBAR_WIDTH: f32 = 16.0;
-const BASE_TITLE: &str = "EVB Serial Log";
+/// Window title. The connected port is shown in the status bar, not here
+const BASE_TITLE: &str = concat!("AutoSerial v", env!("CARGO_PKG_VERSION"));
 const SELECTION_BG: u32 = 0x45475a; // Surface1
 const CONTROL_BG: u32 = 0x313244; // Surface0
 /// Baud rates offered in the toolbar; the default is the CLI's 115200
@@ -140,8 +141,8 @@ pub struct SerialApp {
     menu: Option<Menu>,
     status: (String, u32),
     log_path: String,
-    title: String,
-    applied_title: String,
+    /// The window title is set once, on the first render
+    title_applied: bool,
 }
 
 impl SerialApp {
@@ -194,8 +195,7 @@ impl SerialApp {
             menu: None,
             status: (String::new(), theme::DIM),
             log_path: String::new(),
-            title: BASE_TITLE.into(),
-            applied_title: String::new(),
+            title_applied: false,
         };
         app.connect();
         app
@@ -215,7 +215,6 @@ impl SerialApp {
         ));
         self.close_open_line();
         self.log_path.clear();
-        self.title = BASE_TITLE.into();
         self.set_status("搜尋裝置中...", theme::PROMPT);
     }
 
@@ -228,7 +227,6 @@ impl SerialApp {
         *self.writer.lock().unwrap() = None;
         self.close_open_line();
         self.push_system("○ 已中斷連線".into(), theme::WARN);
-        self.title = BASE_TITLE.into();
         self.set_status("○ 未連線", theme::DIM);
     }
 
@@ -297,14 +295,12 @@ impl SerialApp {
                 }
                 Event::Waiting(port) => {
                     self.set_status(&format!("正在等待 {} 上線並連線...", port), theme::PROMPT);
-                    self.title = BASE_TITLE.into();
                 }
                 Event::OpenFailed { port, reason } => {
                     self.set_status(
                         &format!("無法開啟 {}: {}，持續重試中...", port, reason),
                         theme::WARN,
                     );
-                    self.title = BASE_TITLE.into();
                 }
                 Event::Connected { port, baud, log_path, log_error } => {
                     self.set_status(&format!("● 已連線 {} @ {}", port, baud), theme::AVAILABLE);
@@ -316,7 +312,6 @@ impl SerialApp {
                         None => format!("日誌: {}", log_path.display()),
                         Some(e) => format!("無法建立日誌檔案 {}: {}", log_path.display(), e),
                     };
-                    self.title = format!("{} - {}", BASE_TITLE, port);
                 }
                 Event::Disconnected(port) => {
                     self.close_open_line();
@@ -484,19 +479,20 @@ impl SerialApp {
     }
 
     /// Port / baud selection and the connect button
-    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn toolbar(&self, _window: &Window, cx: &mut Context<Self>) -> Div {
         let connected = self.runner.is_some();
 
-        // Window size in logical pixels, the monitor scale and the physical size
-        let size = window.viewport_size();
-        let scale = window.scale_factor();
-        let (w, h) = (f32::from(size.width), f32::from(size.height));
-        let window_info = format!(
-            "{:.0}×{:.0} px @ {:.0}%",
-            w * scale,
-            h * scale,
-            scale * 100.
-        );
+        // Window size readout, disabled for now
+        // // Window size in logical pixels, the monitor scale and the physical size
+        // let size = _window.viewport_size();
+        // let scale = _window.scale_factor();
+        // let (w, h) = (f32::from(size.width), f32::from(size.height));
+        // let window_info = format!(
+        //     "{:.0}×{:.0} px @ {:.0}%",
+        //     w * scale,
+        //     h * scale,
+        //     scale * 100.
+        // );
 
         // Port menu: auto scan first, then every port present on the system
         let mut port_items: Vec<(String, Option<String>)> = vec![("自動掃描".into(), None)];
@@ -612,16 +608,16 @@ impl SerialApp {
                         }),
                     ),
             )
-            // Shrinks with an ellipsis when the window is narrow
+            // Spacer that pushes the icon buttons to the right. It used to show
+            // the window size readout (disabled for now):
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .text_right()
-                    .text_color(theme::c(theme::DIM))
-                    .child(window_info),
+                div().flex_1().min_w_0(),
+                // // Shrinks with an ellipsis when the window is narrow
+                // .overflow_hidden()
+                // .text_ellipsis()
+                // .text_right()
+                // .text_color(theme::c(theme::DIM))
+                // .child(window_info),
             )
             .child(divider())
             .child(icon_button(
@@ -764,9 +760,9 @@ fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>, current: 
 
 impl Render for SerialApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.applied_title != self.title {
-            window.set_window_title(&self.title);
-            self.applied_title = self.title.clone();
+        if !self.title_applied {
+            window.set_window_title(BASE_TITLE);
+            self.title_applied = true;
         }
 
         let list = uniform_list(
@@ -875,12 +871,6 @@ impl Render for SerialApp {
                     .text_ellipsis()
                     .text_color(theme::c(theme::DIM))
                     .child("Ctrl+L 清除 · Ctrl+C 複製/中斷"),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(theme::c(theme::DIM))
-                    .child(concat!("v", env!("CARGO_PKG_VERSION"))),
             );
 
         div()
