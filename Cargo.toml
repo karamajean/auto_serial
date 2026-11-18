@@ -5,7 +5,7 @@ default-members = ["crates/cli"]
 
 # One version for the whole workspace; the crates inherit it
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 license = "MIT"
 
 [profile.release]
