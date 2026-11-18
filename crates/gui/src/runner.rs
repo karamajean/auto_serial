@@ -25,6 +25,9 @@ use std::time::Duration;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 const PORT_SCAN_INTERVAL: Duration = Duration::from_secs(1);
+/// Read timeout while connected; also the delay before a prompt without
+/// newline is shown
+const READ_TIMEOUT: Duration = Duration::from_millis(5);
 
 /// Write side of the connected port, shared with the UI for key input.
 /// Tagged with the run generation; `None` while not connected.
@@ -336,6 +339,11 @@ fn run_session(
         return false;
     }
 
+    // Windows serial handles are synchronous: a pending read blocks a write on
+    // the cloned handle until it times out. Keep the read timeout short so key
+    // input (written on the UI thread) is not stalled by up to 50 ms per key.
+    let _ = port.set_timeout(READ_TIMEOUT);
+
     // Key input from the UI goes through a cloned handle
     *writer.lock().unwrap() = port.try_clone().ok().map(|p| (ctx.gen, p));
 
@@ -353,7 +361,17 @@ fn run_session(
             }
             return false;
         }
-        match port.read(&mut buf) {
+        // Only read when data is pending, so a blocked read never holds the
+        // port's synchronous-I/O lock against the key-input writes
+        let res = match port.bytes_to_read() {
+            Ok(0) => {
+                thread::sleep(Duration::from_millis(2));
+                Err(io::Error::from(io::ErrorKind::TimedOut))
+            }
+            Ok(_) => port.read(&mut buf),
+            Err(e) => Err(io::Error::from(e)),
+        };
+        match res {
             Ok(n) if n > 0 => {
                 last_rx = timestamp::now_ms();
                 let mut lines = Vec::new();

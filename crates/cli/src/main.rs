@@ -20,6 +20,8 @@ use std::time::Duration;
 use theme::Theme;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
+/// Terminal title while not connected; " - COMx" is appended once connected
+const BASE_TITLE: &str = concat!("AutoSerial v", env!("CARGO_PKG_VERSION"));
 
 // RAII guard to safely restore terminal mode on drop
 struct RawModeGuard;
@@ -49,6 +51,11 @@ fn run_session(
     app_running: Arc<AtomicBool>,
     theme: Theme,
 ) {
+    // Windows serial handles are synchronous: a pending read blocks a write on
+    // the cloned handle until it times out. Keep the read timeout short so key
+    // input is not stalled by up to 50 ms per key.
+    let _ = port.set_timeout(Duration::from_millis(5));
+
     let mut reader_port = match port.try_clone() {
         Ok(p) => p,
         Err(e) => {
@@ -88,7 +95,17 @@ fn run_session(
         let mut stdout = io::stdout();
 
         while reader_session.load(Ordering::Relaxed) {
-            match reader_port.read(&mut buf) {
+            // Only read when data is pending, so a blocked read never holds the
+            // port's synchronous-I/O lock against the key-input writes
+            let res = match reader_port.bytes_to_read() {
+                Ok(0) => {
+                    thread::sleep(Duration::from_millis(2));
+                    Err(io::Error::from(io::ErrorKind::TimedOut))
+                }
+                Ok(_) => reader_port.read(&mut buf),
+                Err(e) => Err(io::Error::from(e)),
+            };
+            match res {
                 Ok(n) if n > 0 => {
                     splitter.push(&buf[..n], |raw_line| {
                         let colored = highlighter::highlight_line(raw_line, &theme);
@@ -220,7 +237,7 @@ fn run_session(
 
 fn main() {
     let theme = theme::THEME_CATPPUCCIN;
-    let _ = io::stdout().execute(SetTitle("EVB Serial Log"));
+    let _ = io::stdout().execute(SetTitle(BASE_TITLE));
     let mut locked_port: Option<String> = env::args().nth(1);
     let app_running = Arc::new(AtomicBool::new(true));
 
@@ -334,7 +351,7 @@ fn main() {
             thread::sleep(POLL_INTERVAL);
         };
 
-        let _ = io::stdout().execute(SetTitle(format!("EVB Serial Log - {}", port_name)));
+        let _ = io::stdout().execute(SetTitle(format!("{} - {}", BASE_TITLE, port_name)));
         println!(
             "{} 已成功連線至 {}，開始接收 Log（{} 清除畫面，{} 退出）...",
             "●".with(theme.available),
@@ -355,6 +372,6 @@ fn main() {
         }
     }
 
-    let _ = io::stdout().execute(SetTitle("EVB Serial Log"));
+    let _ = io::stdout().execute(SetTitle(BASE_TITLE));
     println!("\n{}", "已停止。".with(theme.text_dim));
 }
