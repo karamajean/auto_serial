@@ -3,7 +3,7 @@
 //! tabs become spaces and other control characters are dropped.
 //! Only the line editing a shell echo needs is applied: backspace moves the
 //! cursor left, a carriage return moves it to the start of the line (later
-//! text overwrites) and `ESC [ K` erases from the cursor to the end.
+//! text overwrites) and `ESC [ K` / `ESC [ J` erase from the cursor to the end.
 
 /// Returns the display text and whether the line contained ANSI escapes.
 pub fn sanitize(line: &str) -> (String, bool) {
@@ -32,7 +32,10 @@ pub fn sanitize(line: &str) -> (String, bool) {
                         let mut default_param = true; // no parameter, or 0
                         for n in chars.by_ref() {
                             if ('\x40'..='\x7e').contains(&n) {
-                                if n == 'K' && default_param {
+                                // K: erase to end of line (bash readline); J: erase to
+                                // end of screen (busybox ash). One line is all we hold,
+                                // so both cut at the cursor
+                                if (n == 'K' || n == 'J') && default_param {
                                     out.truncate(col);
                                 }
                                 break;
@@ -122,6 +125,15 @@ mod tests {
         assert_eq!(sanitize("abcdef\rxy\x1b[0K"), ("xy".to_string(), true));
         // Other erase modes are ignored
         assert_eq!(sanitize("abc\r\x1b[2K"), ("abc".to_string(), true));
+    }
+
+    #[test]
+    fn busybox_ash_backspace_echo() {
+        // Buildroot / busybox ash echoes Backspace as "\b ESC[J"
+        assert_eq!(sanitize("# ls -al\x08\x1b[J"), ("# ls -a".to_string(), true));
+        assert_eq!(sanitize("# ls -al\x08\x1b[J\x08\x1b[J\x08\x1b[J"), ("# ls ".to_string(), true));
+        // Other erase modes are still ignored
+        assert_eq!(sanitize("abc\r\x1b[2J"), ("abc".to_string(), true));
     }
 
     #[test]

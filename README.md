@@ -33,6 +33,7 @@ auto_serial_gui.exe COM4     只連 COM4
 ```
 auto_serial.exe              自動掃描並連線
 auto_serial.exe COM4         只連 COM4
+auto_serial.exe --backspace=8    Backspace 改送 0x08（預設 0x7f，Linux tty 的 erase；可與 COM 參數並用）
 ```
 
 GUI 的視窗標題是 `AutoSerial v版號`（CLI 的終端機標題連上後會再加上埠號，例如 `AutoSerial v0.2.1 - COM4`）。連上後 GUI 狀態列顯示「● 已連線 COM4 @ 115200」，同時開始把 log 寫到 `logs/` 資料夾。
@@ -78,7 +79,7 @@ GUI 的視窗標題是 `AutoSerial v版號`（CLI 的終端機標題連上後會
 
 ### GUI 專屬功能
 
-- 工具列：埠下拉（「自動掃描」加上系統上所有 COM 埠）、速率下拉（9600 到 3000000，預設 115200）、連線 / 中斷按鈕
+- 工具列：埠下拉（「自動掃描」加上系統上所有 COM 埠）、速率下拉（9600 到 3000000，預設 115200）、退格下拉（`DEL 0x7F` 預設 / `BS 0x08`，立即生效）、連線 / 中斷按鈕
 - 🕒 切換每行前面的接收時間（`HH:MM:SS.mmm`）
 - 🗑 清除畫面、☀ / ☾ 切換深淺色主題
 - 整行選取與複製
@@ -94,7 +95,7 @@ GUI 的視窗標題是 `AutoSerial v版號`（CLI 的終端機標題連上後會
 |---|---|---|
 | 可列印字元 | 以 UTF-8 送到板子 | 同左 |
 | Enter | 送 `\r` | 同左 |
-| Backspace | 送 `0x08` | 同左 |
+| Backspace | 送 `0x7f`（工具列「退格」可改 `0x08`） | 送 `0x7f`（`--backspace=8` 改 `0x08`） |
 | Tab | 送 `\t` | 同左 |
 | Esc | 送 `0x1b` | 同左 |
 | Ctrl+C | 有選取時複製；沒有選取時送 `0x03` | 結束程式 |

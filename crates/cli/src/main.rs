@@ -1,6 +1,7 @@
 mod highlighter;
 mod theme;
 
+use auto_serial_core::backspace::Backspace;
 use auto_serial_core::linesplit::LineSplitter;
 use auto_serial_core::logfile::prepare_log_path;
 use auto_serial_core::scan::{get_candidate_devices, get_config_path, try_open_port};
@@ -50,6 +51,7 @@ fn run_session(
     port_name: &str,
     app_running: Arc<AtomicBool>,
     theme: Theme,
+    backspace: Backspace,
 ) {
     // Windows serial handles are synchronous: a pending read blocks a write on
     // the cloned handle until it times out. Keep the read timeout short so key
@@ -209,7 +211,7 @@ fn run_session(
                             }
                         }
                         KeyCode::Backspace => {
-                            if port.write_all(b"\x08").is_err() {
+                            if port.write_all(&[backspace.byte()]).is_err() {
                                 break;
                             }
                         }
@@ -238,7 +240,23 @@ fn run_session(
 fn main() {
     let theme = theme::THEME_CATPPUCCIN;
     let _ = io::stdout().execute(SetTitle(BASE_TITLE));
-    let mut locked_port: Option<String> = env::args().nth(1);
+    // `--backspace=8` / `--backspace=127` picks the Backspace byte (default 0x7f);
+    // the first other argument is the port
+    let mut backspace = Backspace::default();
+    let mut locked_port: Option<String> = None;
+    for arg in env::args().skip(1) {
+        if let Some(v) = arg.strip_prefix("--backspace=") {
+            match Backspace::parse(v) {
+                Some(b) => backspace = b,
+                None => {
+                    eprintln!("--backspace 只接受 127 或 8，收到: {}", v);
+                    return;
+                }
+            }
+        } else if locked_port.is_none() {
+            locked_port = Some(arg);
+        }
+    }
     let app_running = Arc::new(AtomicBool::new(true));
 
     while app_running.load(Ordering::SeqCst) {
@@ -360,7 +378,7 @@ fn main() {
             "Ctrl+C".with(theme.title).bold()
         );
 
-        run_session(opened_port, &port_name, Arc::clone(&app_running), theme);
+        run_session(opened_port, &port_name, Arc::clone(&app_running), theme, backspace);
 
         if app_running.load(Ordering::SeqCst) {
             println!(

@@ -4,6 +4,7 @@
 use crate::runner::{self, Event, Msg, RunnerHandle, Settings, SharedWriter};
 use crate::selection::{self, LineSelection};
 use crate::{input, text, theme};
+use auto_serial_core::backspace::Backspace;
 use auto_serial_core::highlight::{highlight, Highlighted};
 use auto_serial_core::scan::BAUD;
 use auto_serial_core::timestamp;
@@ -39,6 +40,7 @@ const BAUD_RATES: &[u32] = &[
 enum Menu {
     Port,
     Baud,
+    Backspace,
 }
 
 /// Key context of the log view. Deeper than gpui-base's Root, so these
@@ -126,6 +128,8 @@ pub struct SerialApp {
     /// Show the receive time in front of each line (display only; the log
     /// file is not affected)
     show_time: bool,
+    /// Byte sent for the Backspace key (applies at once, no reconnect)
+    backspace: Backspace,
     /// (seq, display width) of the widest line; the list measures this line
     /// to size its horizontal scroll range
     widest: Option<(u64, usize)>,
@@ -185,6 +189,7 @@ impl SerialApp {
             selection: None,
             dragging: false,
             show_time: false,
+            backspace: Backspace::default(),
             widest: None,
             tx,
             gen: 0,
@@ -411,15 +416,21 @@ impl SerialApp {
     }
 
     fn on_copy_or_interrupt(&mut self, _: &CopyOrInterrupt, _: &mut Window, cx: &mut Context<Self>) {
-        match self.selection.take() {
-            Some(sel) => {
-                let text =
-                    selection::copy_text(sel, self.lines.iter().map(|l| (l.seq, l.text.as_ref())));
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                cx.notify();
-            }
-            None => self.send(input::CTRL_C),
+        if !self.copy_selection(cx) {
+            self.send(input::CTRL_C);
         }
+    }
+
+    /// Copy the selected lines to the clipboard and clear the highlight.
+    /// Returns false when nothing was selected.
+    fn copy_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(sel) = self.selection.take() else {
+            return false;
+        };
+        let text = selection::copy_text(sel, self.lines.iter().map(|l| (l.seq, l.text.as_ref())));
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        cx.notify();
+        true
     }
 
     fn on_clear_screen(&mut self, _: &ClearScreen, _: &mut Window, cx: &mut Context<Self>) {
@@ -442,15 +453,35 @@ impl SerialApp {
         let k = &ev.keystroke;
         let m = k.modifiers;
         if let Some(bytes) =
-            input::key_bytes(&k.key, k.key_char.as_deref(), m.control, m.alt, m.platform)
+            input::key_bytes(&k.key, k.key_char.as_deref(), m.control, m.alt, m.platform, self.backspace)
         {
             self.send(&bytes);
             cx.stop_propagation();
         }
     }
 
-    fn row_mouse_down(&mut self, seq: u64, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// Sequence number of the line at window y, clamped to the first / last
+    /// line, so blank space and the area past the end of a line still select.
+    fn seq_at_y(&self, y: Pixels) -> Option<u64> {
+        if self.lines.is_empty() {
+            return None;
+        }
+        let handle = self.scroll.0.borrow();
+        let top = handle.base_handle.bounds().origin.y + handle.base_handle.offset().y;
+        let ix = (f32::from(y - top) / LINE_HEIGHT).floor().max(0.0) as usize;
+        Some(self.lines[ix.min(self.lines.len() - 1)].seq)
+    }
+
+    fn log_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        // Let the scrollbars (right / bottom edge of the log) handle their own clicks
+        let b = self.scroll.0.borrow().base_handle.bounds();
+        if ev.position.x > b.right() - px(SCROLLBAR_WIDTH) || ev.position.y > b.bottom() - px(SCROLLBAR_WIDTH) {
+            return;
+        }
+        let Some(seq) = self.seq_at_y(ev.position.y) else {
+            return;
+        };
         self.selection = Some(match self.selection {
             Some(sel) if ev.modifiers.shift => LineSelection { anchor: sel.anchor, head: seq },
             _ => LineSelection::at(seq),
@@ -459,10 +490,13 @@ impl SerialApp {
         cx.notify();
     }
 
-    fn row_mouse_move(&mut self, seq: u64, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+    fn log_mouse_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
         if !self.dragging || ev.pressed_button != Some(MouseButton::Left) {
             return;
         }
+        let Some(seq) = self.seq_at_y(ev.position.y) else {
+            return;
+        };
         if let Some(sel) = self.selection.as_mut() {
             if sel.head != seq {
                 sel.head = seq;
@@ -535,6 +569,22 @@ impl SerialApp {
             })
             .collect();
 
+        let bs_menu = Backspace::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, &bs)| {
+                menu_item(("bs-item", i), bs.label().to_string(), bs == self.backspace).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.menu = None;
+                        this.backspace = bs;
+                        cx.notify();
+                    }),
+                )
+            })
+            .collect();
+
         let port_label = self.settings.port.clone().unwrap_or_else(|| "自動掃描".into());
 
         div()
@@ -575,6 +625,19 @@ impl SerialApp {
                 }),
             ))
             .child(div().text_color(theme::c(theme::DIM)).child("bps"))
+            .child(divider())
+            .child(div().text_color(theme::c(theme::DIM)).child("退格"))
+            .child(dropdown(
+                "backspace",
+                self.backspace.label(),
+                100.,
+                self.menu == Some(Menu::Backspace),
+                bs_menu,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_menu(Menu::Backspace, cx);
+                }),
+            ))
             .child(divider())
             .child(
                 div()
@@ -768,7 +831,7 @@ impl Render for SerialApp {
         let list = uniform_list(
             "log",
             self.lines.len(),
-            cx.processor(|this, range: Range<usize>, _window, cx| {
+            cx.processor(|this, range: Range<usize>, _window, _cx| {
                 range
                     .map(|ix| {
                         let line = &this.lines[ix];
@@ -790,15 +853,6 @@ impl Render for SerialApp {
                                         .child(time),
                                 )
                             })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                                    this.row_mouse_down(seq, ev, window, cx)
-                                }),
-                            )
-                            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
-                                this.row_mouse_move(seq, ev, cx)
-                            }))
                             .child(div().flex_none().child(
                                 StyledText::new(line.text.clone())
                                     .with_highlights(line.highlights.iter().map(
@@ -832,6 +886,21 @@ impl Render for SerialApp {
             .flex_grow(1.)
             .min_h_0()
             .relative()
+            // Selection is position based (not per row), so dragging over blank
+            // space or past the end of a line keeps working
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| this.log_mouse_down(ev, window, cx)),
+            )
+            // Right click copies the selection, like Ctrl+C; with nothing
+            // selected it does nothing (never sends 0x03)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.menu = None;
+                    this.copy_selection(cx);
+                }),
+            )
             .child(list)
             .child(
                 div()
@@ -884,6 +953,9 @@ impl Render for SerialApp {
             .on_action(cx.listener(Self::on_clear_screen))
             .on_action(cx.listener(Self::on_ignore_key))
             .on_key_down(cx.listener(Self::on_key_down))
+            // On the root so a drag keeps selecting while the pointer is over the
+            // toolbar, status bar or blank space
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| this.log_mouse_move(ev, cx)))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, _| this.dragging = false),

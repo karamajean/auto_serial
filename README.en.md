@@ -33,6 +33,7 @@ auto_serial_gui.exe COM4     connect to COM4 only
 ```
 auto_serial.exe              scan and connect automatically
 auto_serial.exe COM4         connect to COM4 only
+auto_serial.exe --backspace=8    send 0x08 for Backspace (default 0x7f, the Linux tty erase; can combine with a COM argument)
 ```
 
 The GUI window title is `AutoSerial v<version>` (the CLI terminal title also gets the port once connected, for example `AutoSerial v0.2.1 - COM4`). Once connected, the GUI status bar shows the port and baud rate, and the log is written to the `logs/` folder.
@@ -78,7 +79,7 @@ The palette is Catppuccin Mocha; the GUI also has a light theme.
 
 ### GUI only
 
-- Toolbar: port drop-down ("auto scan" plus every COM port on the system), baud drop-down (9600 to 3000000, default 115200), connect / disconnect button
+- Toolbar: port drop-down ("auto scan" plus every COM port on the system), baud drop-down (9600 to 3000000, default 115200), backspace drop-down (`DEL 0x7F` default / `BS 0x08`, takes effect immediately), connect / disconnect button
 - 🕒 toggles the receive time (`HH:MM:SS.mmm`) in front of each line
 - 🗑 clears the screen; ☀ / ☾ switches between the dark and light theme
 - Whole-line selection and copy
@@ -94,7 +95,7 @@ The palette is Catppuccin Mocha; the GUI also has a light theme.
 |---|---|---|
 | Printable characters | Sent to the board as UTF-8 | Same |
 | Enter | Sends `\r` | Same |
-| Backspace | Sends `0x08` | Same |
+| Backspace | Sends `0x7f` (toolbar "退格" switches to `0x08`) | Sends `0x7f` (`--backspace=8` switches to `0x08`) |
 | Tab | Sends `\t` | Same |
 | Esc | Sends `0x1b` | Same |
 | Ctrl+C | Copies when lines are selected; otherwise sends `0x03` | Quits the program |
