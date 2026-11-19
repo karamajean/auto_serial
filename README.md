@@ -36,7 +36,7 @@ auto_serial.exe COM4         只連 COM4
 auto_serial.exe --backspace=8    Backspace 改送 0x08（預設 0x7f，Linux tty 的 erase；可與 COM 參數並用）
 ```
 
-GUI 的視窗標題是 `AutoSerial v版號`（CLI 的終端機標題連上後會再加上埠號，例如 `AutoSerial v0.2.1 - COM4`）。連上後 GUI 狀態列顯示「● 已連線 COM4 @ 115200」，同時開始把 log 寫到 `logs/` 資料夾。
+GUI 的視窗標題是 `AutoSerial v版號`（CLI 的終端機標題連上後會再加上埠號，例如 `AutoSerial v0.2.2 - COM4`）。連上後 GUI 狀態列顯示「● 已連線 COM4 @ 115200」，同時開始把 log 寫到 `logs/` 資料夾。
 
 ## 功能
 
@@ -192,6 +192,13 @@ GUI 的資料流：
 - [GUI 前端規劃與實作紀錄](docs/2026-11-09-gpui-gui-plan.md)
 
 ## 更新紀錄
+
+### 0.2.2
+
+- Backspace 送出的位元組可選，預設改為 `0x7f`（Linux tty 的 erase）：GUI 工具列「退格」下拉選 `DEL 0x7F` / `BS 0x08`，CLI 用 `--backspace=8` 改送 `0x08`。原本固定送 `0x08`，既有只認 `0x08` 的板子要手動切回
+- GUI 支援 `ESC [ J`（清到畫面尾端）：busybox ash 把 Backspace 回顯成 `\b ESC[J`，之前刪掉的字仍留在畫面上
+- GUI 在 log 區按滑鼠右鍵會複製選取的行，行為同 Ctrl+C；沒有選取時不做事，也不會送 `0x03`
+- GUI 選取改依滑鼠位置判斷：從空白處開始，或拖曳經過空白、行尾之後，不再卡住
 
 ### 0.2.1
 

@@ -36,7 +36,7 @@ auto_serial.exe COM4         connect to COM4 only
 auto_serial.exe --backspace=8    send 0x08 for Backspace (default 0x7f, the Linux tty erase; can combine with a COM argument)
 ```
 
-The GUI window title is `AutoSerial v<version>` (the CLI terminal title also gets the port once connected, for example `AutoSerial v0.2.1 - COM4`). Once connected, the GUI status bar shows the port and baud rate, and the log is written to the `logs/` folder.
+The GUI window title is `AutoSerial v<version>` (the CLI terminal title also gets the port once connected, for example `AutoSerial v0.2.2 - COM4`). Once connected, the GUI status bar shows the port and baud rate, and the log is written to the `logs/` folder.
 
 ## Features
 
@@ -196,6 +196,13 @@ These are written in Traditional Chinese.
 - [GUI front end: plan and implementation notes](docs/2026-11-09-gpui-gui-plan.md)
 
 ## Changelog
+
+### 0.2.2
+
+- The byte sent for Backspace is now selectable and defaults to `0x7f` (the Linux tty erase character): choose `DEL 0x7F` / `BS 0x08` in the GUI toolbar "退格" drop-down, or pass `--backspace=8` to the CLI to send `0x08`. It used to be fixed at `0x08`, so boards that only accept `0x08` need the setting switched back
+- The GUI now handles `ESC [ J` (erase to end of screen): busybox ash echoes Backspace as `\b ESC[J`, so deleted characters used to stay on screen
+- Right-clicking in the GUI log copies the selected lines, like Ctrl+C; with nothing selected it does nothing and never sends `0x03`
+- GUI selection now follows the mouse position: starting on blank space, or dragging over blank space or past the end of a line, no longer stalls
 
 ### 0.2.1
 
