@@ -286,7 +286,7 @@ GUI 沒有「游標還停在同一行」這個概念，所以 LogView 要維護�
 | `logfile` | `prepare_log_path` | 1 個單元測試 |
 
 CLI 的 `highlighter.rs` 改成「core span + `Theme::color(StyleKind)` → ANSI」。
-`crates/cli/tests/golden.rs` 用 23 個案例，比對原版（c58db5a）`highlight_line` 的輸出，結果逐 byte 相同。
+`crates/cli/tests/golden.rs` 用 23 個案例，比對原版（e2096b2）`highlight_line` 的輸出，結果逐 byte 相同。
 
 Phase 1 的 GUI 會自己寫一份 event-driven 的 runner，共用 core 的函式。§2.2 的 Event / Command 型別就放在 GUI 這邊，不放進 core。
 

@@ -105,6 +105,7 @@ The palette is Catppuccin Mocha; the GUI also has a light theme.
 
 - Click: select one line
 - Drag: select several lines
+- Right-click: copy the selected lines (does nothing when nothing is selected)
 - Shift + click: extend the selection
 - Shift + wheel: scroll horizontally
 
@@ -180,7 +181,7 @@ serial port → runner thread (split lines, write log file) → channel → UI d
 
 ## Known limitations
 
-- The GUI is not a full terminal emulator: it handles Backspace, `\r` (overwrite from the start of the line) and `ESC [ K` (erase to end of line); other control codes and ANSI colors are removed
+- The GUI is not a full terminal emulator: it handles Backspace, `\r` (overwrite from the start of the line), `ESC [ K` (erase to end of line) and `ESC [ J` (erase to end of screen); other control codes and ANSI colors are removed
 - Arrow keys and function keys are not sent; in the GUI no Ctrl combination other than Ctrl+C and Ctrl+L is sent
 - The GUI does not accept IME input
 - The data format is fixed at 8N1, with no flow control setting
