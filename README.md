@@ -191,29 +191,6 @@ GUI 的資料流：
 - [彩色主題、清屏與 log 存檔](docs/2026-11-04-colorful-theme-and-log-highlighter.md)
 - [GUI 前端規劃與實作紀錄](docs/2026-11-09-gpui-gui-plan.md)
 
-## 更新紀錄
-
-### 0.2.2
-
-- Backspace 送出的位元組可選，預設改為 `0x7f`（Linux tty 的 erase）：GUI 工具列「退格」下拉選 `DEL 0x7F` / `BS 0x08`，CLI 用 `--backspace=8` 改送 `0x08`。原本固定送 `0x08`，既有只認 `0x08` 的板子要手動切回
-- GUI 支援 `ESC [ J`（清到畫面尾端）：busybox ash 把 Backspace 回顯成 `\b ESC[J`，之前刪掉的字仍留在畫面上
-- GUI 在 log 區按滑鼠右鍵會複製選取的行，行為同 Ctrl+C；沒有選取時不做事，也不會送 `0x03`
-- GUI 選取改依滑鼠位置判斷：從空白處開始，或拖曳經過空白、行尾之後，不再卡住
-
-### 0.2.1
-
-- 修正按鍵輸入偶爾卡 1~2 秒的問題（GUI 與 CLI）：Windows 的序列埠 handle 是同步的，讀取執行緒的 `read` 會擋住按鍵寫入。現在讀取逾時縮短為 5 ms，且只在有資料時才讀取
-- 視窗標題改為 `AutoSerial v版號`（GUI 與 CLI 一致）；GUI 標題不再附埠號，狀態列右側的版號移除
-- GUI 工具列暫時停用視窗尺寸顯示
-
-### 0.2.0
-
-- GUI 視窗標題與狀態顯示版號
-- GUI 每行可顯示接收時間戳
-- GUI 支援 shell 行編輯，並加強序列埠異常的處理
-- GUI 候選裝置清單只在內容改變時才回報
-- 加入 MIT 授權與繁體中文、英文 README
-
 ## 授權
 
 [MIT](LICENSE)

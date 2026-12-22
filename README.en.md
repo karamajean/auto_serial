@@ -195,29 +195,6 @@ These are written in Traditional Chinese.
 - [Color theme, clear screen and log files](docs/2026-11-04-colorful-theme-and-log-highlighter.md)
 - [GUI front end: plan and implementation notes](docs/2026-11-09-gpui-gui-plan.md)
 
-## Changelog
-
-### 0.2.2
-
-- The byte sent for Backspace is now selectable and defaults to `0x7f` (the Linux tty erase character): choose `DEL 0x7F` / `BS 0x08` in the GUI toolbar "退格" drop-down, or pass `--backspace=8` to the CLI to send `0x08`. It used to be fixed at `0x08`, so boards that only accept `0x08` need the setting switched back
-- The GUI now handles `ESC [ J` (erase to end of screen): busybox ash echoes Backspace as `\b ESC[J`, so deleted characters used to stay on screen
-- Right-clicking in the GUI log copies the selected lines, like Ctrl+C; with nothing selected it does nothing and never sends `0x03`
-- GUI selection now follows the mouse position: starting on blank space, or dragging over blank space or past the end of a line, no longer stalls
-
-### 0.2.1
-
-- Fixed key input occasionally stalling for 1-2 seconds (GUI and CLI): Windows serial handles are synchronous, so the reader thread's `read` blocked key writes. The read timeout is now 5 ms and data is read only when it is pending
-- The window title is now `AutoSerial v<version>` in both the GUI and the CLI; the GUI title no longer includes the port, and the version at the right of the status bar is removed
-- The window size readout in the GUI toolbar is disabled for now
-
-### 0.2.0
-
-- The GUI window title and status show the version
-- The GUI can show a receive timestamp on each line
-- The GUI supports shell line editing and handles serial port errors more robustly
-- The GUI reports the candidate device list only when it changes
-- Added the MIT license and the Traditional Chinese and English READMEs
-
 ## License
 
 [MIT](LICENSE)
